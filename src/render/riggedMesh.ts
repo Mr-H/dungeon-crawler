@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CLASSES, HIRELINGS, ITEMS, SPECIES } from '../srd/compendium';
 import { ClassId, HirelingId, ItemDef, MonsterDef, SpeciesId } from '../srd/types';
+import { getArmorTextureSet } from './textures';
 
 export interface ArticulatedRig {
   root: THREE.Group;
@@ -31,11 +32,14 @@ export interface ArticulatedRig {
   cloakColor: string;
   accentColor: string;
   classStyle?: ClassId;
+  wasAirborne?: boolean;
+  landSquash?: number;
 }
 
 export interface RigAnimInput {
   yaw: number;
   time: number;
+  dt?: number;
   isMoving: boolean;
   strideDist: number;
   jumpY: number;
@@ -112,20 +116,38 @@ function getContactShadowTexture(): THREE.CanvasTexture {
   return contactShadowTex;
 }
 
+function damp(cur: number, target: number, lambda: number, dt: number): number {
+  return cur + (target - cur) * (1 - Math.exp(-lambda * dt));
+}
+
+function dampAngle(cur: number, target: number, lambda: number, dt: number): number {
+  const diff = Math.atan2(Math.sin(target - cur), Math.cos(target - cur));
+  return cur + diff * (1 - Math.exp(-lambda * dt));
+}
+
 function makeMat(
   materials: THREE.MeshStandardMaterial[],
   color: string,
   roughness = 0.45,
   metalness = 0.4,
   emissive = '#000000',
-  emissiveIntensity = 0
+  emissiveIntensity = 0,
+  pbrKind?: 'plate' | 'scale' | 'leather' | 'cloth'
 ): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({
+  const pbr = pbrKind ? getArmorTextureSet(pbrKind) : undefined;
+  const m = new THREE.MeshPhysicalMaterial({
     color,
     roughness,
     metalness,
     emissive,
     emissiveIntensity,
+    bumpMap: pbr?.bumpMap,
+    bumpScale: pbrKind === 'scale' ? 0.045 : pbrKind === 'plate' ? 0.022 : 0.018,
+    roughnessMap: pbr?.roughnessMap,
+    clearcoat: pbrKind === 'plate' ? 0.35 : 0,
+    clearcoatRoughness: 0.25,
+    sheen: pbrKind === 'cloth' ? 0.55 : 0,
+    sheenColor: new THREE.Color('#7a95c9'),
   });
   materials.push(m);
   return m;
@@ -358,17 +380,35 @@ export function equipRigArmor(rig: ArticulatedRig, armorId: string): void {
             ? '#cfd8e8'
             : '#8d99ae';
 
-  const mainMat = new THREE.MeshStandardMaterial({
+  const pbrKind: 'plate' | 'scale' | 'leather' | 'cloth' = isRobe
+    ? 'cloth'
+    : isLeather
+      ? 'leather'
+      : isScale
+        ? 'scale'
+        : 'plate';
+  const pbr = getArmorTextureSet(pbrKind);
+
+  const mainMat = new THREE.MeshPhysicalMaterial({
     color: baseColor,
-    roughness: isRobe ? 0.85 : isLeather ? 0.72 : isPlatePlus ? 0.22 : 0.36,
-    metalness: isRobe ? 0.1 : isLeather ? 0.2 : isPlatePlus ? 0.88 : 0.68,
-    emissive: isArchmagi ? '#2255cc' : isPlatePlus ? '#443822' : '#000000',
-    emissiveIntensity: isArchmagi ? 0.45 : isPlatePlus ? 0.25 : 0,
+    roughness: isRobe ? 0.88 : isLeather ? 0.76 : isPlatePlus ? 0.22 : 0.36,
+    metalness: isRobe ? 0.08 : isLeather ? 0.18 : isPlatePlus ? 0.92 : 0.78,
+    emissive: isArchmagi ? '#2255cc' : isPlatePlus ? '#382d1a' : '#000000',
+    emissiveIntensity: isArchmagi ? 0.45 : isPlatePlus ? 0.22 : 0,
+    bumpMap: pbr.bumpMap,
+    bumpScale: isScale ? 0.05 : isRobe ? 0.016 : 0.025,
+    roughnessMap: pbr.roughnessMap,
+    clearcoat: !isRobe && !isLeather ? 0.4 : 0,
+    clearcoatRoughness: 0.22,
+    sheen: isRobe ? 0.65 : 0,
+    sheenColor: new THREE.Color(isArchmagi ? '#78b8ff' : '#96a8d4'),
   });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: isArchmagi ? '#ffe27a' : isLeather ? '#8f7245' : '#cfa349',
-    roughness: 0.28,
-    metalness: 0.82,
+  const trimMat = new THREE.MeshPhysicalMaterial({
+    color: isArchmagi ? '#ffe27a' : isLeather ? '#8f7245' : '#d6aa4e',
+    roughness: 0.24,
+    metalness: 0.88,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.2,
     emissive: isArchmagi ? '#ffbb33' : '#000000',
     emissiveIntensity: isArchmagi ? 0.35 : 0,
   });
@@ -679,13 +719,13 @@ function buildBaseHumanoidRig(cfg: {
   const root = new THREE.Group();
   const materials: THREE.MeshStandardMaterial[] = [];
 
-  const armorMat = makeMat(materials, cfg.armorColor, 0.34, 0.72);
-  const darkMetalMat = makeMat(materials, '#262a34', 0.48, 0.62);
-  const leatherMat = makeMat(materials, '#3d281b', 0.8, 0.14);
-  const cloakMat = makeMat(materials, cfg.cloakColor, 0.86, 0.06);
-  const accentMat = makeMat(materials, cfg.accentColor, 0.28, 0.75, cfg.accentColor, 0.14);
-  const goldTrimMat = makeMat(materials, '#cfa349', 0.28, 0.82);
-  const skinMat = makeMat(materials, cfg.skinColor, 0.68, 0.06);
+  const armorMat = makeMat(materials, cfg.armorColor, 0.34, 0.78, '#000000', 0, 'plate');
+  const darkMetalMat = makeMat(materials, '#262a34', 0.48, 0.68, '#000000', 0, 'plate');
+  const leatherMat = makeMat(materials, '#3d281b', 0.8, 0.14, '#000000', 0, 'leather');
+  const cloakMat = makeMat(materials, cfg.cloakColor, 0.88, 0.06, '#000000', 0, 'cloth');
+  const accentMat = makeMat(materials, cfg.accentColor, 0.28, 0.78, cfg.accentColor, 0.14, 'plate');
+  const goldTrimMat = makeMat(materials, '#d6aa4e', 0.24, 0.88, '#000000', 0, 'plate');
+  const skinMat = makeMat(materials, cfg.skinColor, 0.68, 0.05);
 
   const shadowGeo = new THREE.PlaneGeometry(cfg.ringRadius * 2.15, cfg.ringRadius * 2.15);
   shadowGeo.rotateX(-Math.PI / 2);
@@ -921,130 +961,172 @@ function buildBaseHumanoidRig(cfg: {
 }
 
 /**
- * Procedural Skeletal Animation Solver (YXZ Euler order so 360° rolls align with facing!)
+ * Procedural Skeletal Animation Solver with Fluid Bone Damping & Landing Recovery Crouch
  */
 export function updateArticulatedRig(rig: ArticulatedRig, a: RigAnimInput): void {
+  const dt = Math.min(0.05, a.dt ?? 0.016);
   const baseHipY = 0.85 * rig.hips.scale.y;
 
-  rig.hips.rotation.order = 'YXZ';
-  rig.hips.rotation.set(0, a.yaw, 0);
-  rig.torso.position.y = 0.12;
-  rig.torso.rotation.set(0, 0, 0);
-  rig.head.rotation.set(0, 0, 0);
-  rig.leftHip.rotation.set(0, 0, 0);
-  rig.leftKnee.rotation.set(0, 0, 0);
-  rig.rightHip.rotation.set(0, 0, 0);
-  rig.rightKnee.rotation.set(0, 0, 0);
-  rig.leftShoulder.rotation.set(-0.1, 0, 0.16);
-  rig.leftElbow.rotation.set(-0.38, 0, 0);
-  rig.rightShoulder.rotation.set(-0.24, 0, -0.16);
-  rig.rightElbow.rotation.set(-0.44, 0, 0);
+  // Detect touchdown from a jump to trigger a weighty landing recovery crouch!
+  const isAirborne = a.jumpY > 0.04;
+  if (rig.wasAirborne && !isAirborne) {
+    rig.landSquash = 1.0;
+  }
+  rig.wasAirborne = isAirborne;
+  if ((rig.landSquash ?? 0) > 0) {
+    rig.landSquash = Math.max(0, (rig.landSquash ?? 0) - dt * 5.2);
+  }
+  const crouch = Math.sin((rig.landSquash ?? 0) * Math.PI) * 0.14;
 
-  let capeLift = 0.14 + Math.sin(a.time * 2.5) * 0.05;
-  let capeRipple = Math.sin(a.time * 3.4 - 0.8) * 0.1;
+  // Compute target pose angles first, then smoothly damp every bone toward target!
+  let tHipY = baseHipY - crouch;
+  let tHipPitch = 0;
+  let tHipYaw = a.yaw;
+  let tTorsoY = 0.12;
+  let tTorsoPitch = crouch * 1.4;
+  let tTorsoYaw = 0;
+  let tHeadYaw = 0;
+  let tLHip = -crouch * 2.2;
+  let tLKnee = crouch * 4.0;
+  let tRHip = -crouch * 2.2;
+  let tRKnee = crouch * 4.0;
+  let tLShX = -0.1;
+  let tLShZ = 0.16;
+  let tLElbX = -0.38;
+  let tRShX = -0.24;
+  let tRShY = 0;
+  let tRShZ = -0.16;
+  let tRElbX = -0.44;
+  let tCapeTop = 0.14 + Math.sin(a.time * 2.5) * 0.05;
+  let tCapeBot = Math.sin(a.time * 3.4 - 0.8) * 0.1;
+  let tShadow = 1.0;
 
   if (a.rollProgress > 0) {
     const r = a.rollProgress;
     const arcY = Math.sin(r * Math.PI) * 0.45;
-    rig.hips.position.y = baseHipY - 0.18 + arcY;
-    rig.hips.rotation.x = r * Math.PI * 2;
-    rig.leftHip.rotation.x = -1.15;
-    rig.leftKnee.rotation.x = 1.65;
-    rig.rightHip.rotation.x = -1.15;
-    rig.rightKnee.rotation.x = 1.65;
-    rig.leftShoulder.rotation.x = -0.95;
-    rig.rightShoulder.rotation.x = -0.95;
-    rig.capeTop.rotation.x = 0.85;
-    rig.capeBottom.rotation.x = 0.45;
-    rig.shadow.scale.setScalar(1.0 - arcY * 0.4);
+    tHipY = baseHipY - 0.18 + arcY;
+    tHipPitch = r * Math.PI * 2;
+    tLHip = -1.15;
+    tLKnee = 1.65;
+    tRHip = -1.15;
+    tRKnee = 1.65;
+    tLShX = -0.95;
+    tRShX = -0.95;
+    tCapeTop = 0.85;
+    tCapeBot = 0.45;
+    tShadow = 1.0 - arcY * 0.4;
   } else if (a.jumpY > 0.02) {
-    rig.hips.position.y = baseHipY + a.jumpY;
+    tHipY = baseHipY + a.jumpY;
     const rising = a.jumpVy > 0;
-    rig.torso.rotation.x = rising ? -0.14 : 0.18;
-    rig.leftHip.rotation.x = rising ? -0.68 : -0.32;
-    rig.leftKnee.rotation.x = rising ? 1.1 : 0.55;
-    rig.rightHip.rotation.x = rising ? 0.32 : -0.15;
-    rig.rightKnee.rotation.x = rising ? 0.65 : 0.35;
-    rig.leftShoulder.rotation.x = rising ? -0.95 : -0.45;
-    rig.leftShoulder.rotation.z = 0.44;
-    rig.rightShoulder.rotation.x = rising ? -1.18 : -0.52;
-    rig.rightShoulder.rotation.z = -0.36;
-    rig.capeTop.rotation.x = rising ? 0.85 : 1.15;
-    rig.capeBottom.rotation.x = rising ? 0.35 : -0.25;
-    rig.shadow.scale.setScalar(Math.max(0.42, 1.0 - a.jumpY * 0.24));
+    tTorsoPitch = rising ? -0.14 : 0.18;
+    tLHip = rising ? -0.68 : -0.32;
+    tLKnee = rising ? 1.1 : 0.55;
+    tRHip = rising ? 0.32 : -0.15;
+    tRKnee = rising ? 0.65 : 0.35;
+    tLShX = rising ? -0.95 : -0.45;
+    tLShZ = 0.44;
+    tRShX = rising ? -1.18 : -0.52;
+    tRShZ = -0.36;
+    tCapeTop = rising ? 0.85 : 1.15;
+    tCapeBot = rising ? 0.35 : -0.25;
+    tShadow = Math.max(0.42, 1.0 - a.jumpY * 0.24);
   } else if (a.isMoving) {
     const phase = a.strideDist * 2.55;
     const s = Math.sin(phase);
     const c = Math.cos(phase);
-
-    // Realistic grounded gait: hips dip slightly at wide stride so the planted boot stays on the floor!
-    const hipDip = -Math.abs(s) * 0.045;
-    rig.hips.position.y = baseHipY + hipDip;
-
-    rig.leftHip.rotation.x = s * 0.72;
-    rig.leftKnee.rotation.x = Math.max(0, -c) * 0.92 + 0.08;
-    rig.rightHip.rotation.x = -s * 0.72;
-    rig.rightKnee.rotation.x = Math.max(0, c) * 0.92 + 0.08;
-
-    rig.torso.rotation.x = 0.17;
-    rig.torso.rotation.y = -s * 0.22;
-    rig.head.rotation.y = s * 0.14;
-
-    rig.leftShoulder.rotation.x = -s * 0.56;
-    rig.leftElbow.rotation.x = -0.56;
-    rig.rightShoulder.rotation.x = s * 0.48 - 0.18;
-    rig.rightElbow.rotation.x = -0.48;
-
-    capeLift = 0.56 + Math.abs(s) * 0.26;
-    capeRipple = Math.sin(phase - 1.1) * 0.28 + 0.18;
-    rig.capeTop.rotation.x = capeLift;
-    rig.capeBottom.rotation.x = capeRipple;
-    rig.shadow.scale.setScalar(1.0 + Math.abs(s) * 0.06);
+    tHipY = baseHipY - Math.abs(s) * 0.045 - crouch;
+    tLHip = s * 0.72;
+    tLKnee = Math.max(0, -c) * 0.92 + 0.08;
+    tRHip = -s * 0.72;
+    tRKnee = Math.max(0, c) * 0.92 + 0.08;
+    tTorsoPitch = 0.17 + crouch;
+    tTorsoYaw = -s * 0.22;
+    tHeadYaw = s * 0.14;
+    tLShX = -s * 0.56;
+    tLElbX = -0.56;
+    tRShX = s * 0.48 - 0.18;
+    tRElbX = -0.48;
+    tCapeTop = 0.56 + Math.abs(s) * 0.26;
+    tCapeBot = Math.sin(phase - 1.1) * 0.28 + 0.18;
+    tShadow = 1.0 + Math.abs(s) * 0.06;
   } else {
-    // Grounded Idle: boots stay 100% planted on the stone; only the upper torso breathes!
-    rig.hips.position.y = baseHipY;
-    rig.torso.position.y = 0.12 + Math.sin(a.time * 2.6) * 0.015;
-    rig.torso.rotation.y = Math.sin(a.time * 1.4) * 0.04;
-    rig.capeTop.rotation.x = capeLift;
-    rig.capeBottom.rotation.x = capeRipple;
-    rig.shadow.scale.setScalar(1.0);
+    tTorsoY = 0.12 + Math.sin(a.time * 2.6) * 0.015;
+    tTorsoYaw = Math.sin(a.time * 1.4) * 0.04;
   }
 
   if (a.attackProgress > 0 && a.rollProgress <= 0) {
     const p = a.attackProgress;
     if (a.attackStyle === 'spin') {
-      rig.hips.rotation.y = a.yaw + p * Math.PI * 2;
-      rig.rightShoulder.rotation.set(-0.2, 0, -1.28);
-      rig.rightElbow.rotation.set(-0.18, 0, 0);
-      rig.torso.rotation.x = 0.24;
-      rig.capeTop.rotation.x = 1.05;
-      rig.capeBottom.rotation.x = 0.35;
+      tHipYaw = a.yaw + p * Math.PI * 2;
+      tRShX = -0.2;
+      tRShZ = -1.28;
+      tRElbX = -0.18;
+      tTorsoPitch = 0.24;
+      tCapeTop = 1.05;
+      tCapeBot = 0.35;
     } else if (a.attackStyle === 'cast') {
       const thrust = Math.sin(p * Math.PI);
-      rig.torso.rotation.x = -0.15 * thrust;
-      rig.leftShoulder.rotation.set(-1.38 * thrust, 0, 0.36);
-      rig.rightShoulder.rotation.set(-1.48 * thrust, 0, -0.36);
-      rig.leftElbow.rotation.set(-0.22, 0, 0);
-      rig.rightElbow.rotation.set(-0.22, 0, 0);
+      tTorsoPitch = -0.15 * thrust;
+      tLShX = -1.38 * thrust;
+      tLShZ = 0.36;
+      tRShX = -1.48 * thrust;
+      tRShZ = -0.36;
+      tLElbX = -0.22;
+      tRElbX = -0.22;
     } else {
       let swingYaw = 0;
       let swingPitch = 0;
       if (p < 0.28) {
         const t = p / 0.28;
-        swingYaw = -0.9 * t;
-        swingPitch = -1.42 * t;
+        swingYaw = -0.92 * t;
+        swingPitch = -1.45 * t;
       } else {
         const t = (p - 0.28) / 0.72;
         const ease = 1 - Math.pow(1 - t, 3);
-        swingYaw = -0.9 + 2.2 * ease;
-        swingPitch = -1.42 + 2.15 * ease;
+        swingYaw = -0.92 + 2.25 * ease;
+        swingPitch = -1.45 + 2.18 * ease;
       }
-      rig.torso.rotation.y += swingYaw * 0.68;
-      rig.torso.rotation.x += 0.2 * Math.sin(p * Math.PI);
-      rig.rightShoulder.rotation.set(swingPitch, swingYaw * 0.45, -0.36);
-      rig.rightElbow.rotation.set(-0.24, 0, 0);
+      tTorsoYaw += swingYaw * 0.68;
+      tTorsoPitch += 0.2 * Math.sin(p * Math.PI);
+      tRShX = swingPitch;
+      tRShY = swingYaw * 0.45;
+      tRShZ = -0.36;
+      tRElbX = -0.24;
     }
   }
+
+  // Smooth exponential damping across all skeletal joints (snappy during attacks/rolls, fluid between states!)
+  const bodyRate = a.rollProgress > 0 || a.attackProgress > 0 ? 28 : 16;
+  rig.hips.rotation.order = 'YXZ';
+  rig.hips.position.y = a.jumpY > 0.02 ? tHipY : damp(rig.hips.position.y, tHipY, 20, dt);
+  rig.hips.rotation.x = a.rollProgress > 0 ? tHipPitch : damp(rig.hips.rotation.x, tHipPitch, 22, dt);
+  rig.hips.rotation.y =
+    a.attackStyle === 'spin' && a.attackProgress > 0
+      ? tHipYaw
+      : dampAngle(rig.hips.rotation.y, tHipYaw, 18, dt);
+
+  rig.torso.position.y = damp(rig.torso.position.y, tTorsoY, 16, dt);
+  rig.torso.rotation.x = damp(rig.torso.rotation.x, tTorsoPitch, bodyRate, dt);
+  rig.torso.rotation.y = damp(rig.torso.rotation.y, tTorsoYaw, bodyRate, dt);
+  rig.head.rotation.y = damp(rig.head.rotation.y, tHeadYaw, 16, dt);
+
+  rig.leftHip.rotation.x = damp(rig.leftHip.rotation.x, tLHip, 20, dt);
+  rig.leftKnee.rotation.x = damp(rig.leftKnee.rotation.x, tLKnee, 20, dt);
+  rig.rightHip.rotation.x = damp(rig.rightHip.rotation.x, tRHip, 20, dt);
+  rig.rightKnee.rotation.x = damp(rig.rightKnee.rotation.x, tRKnee, 20, dt);
+
+  rig.leftShoulder.rotation.x = damp(rig.leftShoulder.rotation.x, tLShX, bodyRate, dt);
+  rig.leftShoulder.rotation.z = damp(rig.leftShoulder.rotation.z, tLShZ, bodyRate, dt);
+  rig.leftElbow.rotation.x = damp(rig.leftElbow.rotation.x, tLElbX, bodyRate, dt);
+
+  rig.rightShoulder.rotation.x = damp(rig.rightShoulder.rotation.x, tRShX, bodyRate, dt);
+  rig.rightShoulder.rotation.y = damp(rig.rightShoulder.rotation.y, tRShY, bodyRate, dt);
+  rig.rightShoulder.rotation.z = damp(rig.rightShoulder.rotation.z, tRShZ, bodyRate, dt);
+  rig.rightElbow.rotation.x = damp(rig.rightElbow.rotation.x, tRElbX, bodyRate, dt);
+
+  rig.capeTop.rotation.x = damp(rig.capeTop.rotation.x, tCapeTop, 12, dt);
+  rig.capeBottom.rotation.x = damp(rig.capeBottom.rotation.x, tCapeBot, 10, dt);
+  rig.shadow.scale.setScalar(damp(rig.shadow.scale.x, tShadow, 18, dt));
 
   for (const m of rig.materials) {
     if (a.hitFlash > 0) {

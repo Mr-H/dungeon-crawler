@@ -18,7 +18,7 @@ import {
   equipRigWeapons,
   updateArticulatedRig,
 } from './riggedMesh';
-import { createCryptFloorTexture, createCryptWallTexture } from './textures';
+import { createCryptFloorTexture, createCryptWallTexture, createGothicEnvMap } from './textures';
 
 interface EnemyVisual {
   root: THREE.Group;
@@ -80,6 +80,9 @@ export class IsometricRenderer {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#07080e');
     this.scene.fog = new THREE.FogExp2('#080a12', 0.02);
+    // Gothic Cathedral PMREM Environment Map for realistic metallic armor & weapon reflections!
+    this.scene.environment = createGothicEnvMap(this.renderer);
+    this.scene.environmentIntensity = 0.88;
 
     // Diablo III Signature Narrow-FOV Perspective Isometric Camera (~30° FOV, ~50° pitch, 45° yaw)
     this.camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.5, 140);
@@ -586,6 +589,7 @@ export class IsometricRenderer {
       updateArticulatedRig(this.instructorRig, {
         yaw: Math.atan2(dx, dz),
         time: this.time + 0.5,
+        dt,
         isMoving: false,
         strideDist: 0,
         jumpY: 0,
@@ -616,6 +620,7 @@ export class IsometricRenderer {
     updateArticulatedRig(this.heroRig, {
       yaw: p.yaw,
       time: this.time,
+      dt,
       isMoving: p.isMoving,
       strideDist: p.strideDist,
       jumpY: p.jumpY,
@@ -657,6 +662,7 @@ export class IsometricRenderer {
       updateArticulatedRig(this.hirelingRig, {
         yaw: h.yaw,
         time: this.time + 1.3,
+        dt,
         isMoving: h.isMoving,
         strideDist: h.strideDist,
         jumpY: 0,
@@ -706,7 +712,7 @@ export class IsometricRenderer {
       }
     }
 
-    this.syncEnemies(engine);
+    this.syncEnemies(engine, dt);
 
     // Sync 3D Auto-Target Lock-On Reticle (only for enemies visible in light & line of sight!)
     const autoTarget = engine.getAutoTarget();
@@ -744,7 +750,7 @@ export class IsometricRenderer {
     this.composer.render();
   }
 
-  private syncEnemies(engine: GameEngine): void {
+  private syncEnemies(engine: GameEngine, dt: number): void {
     const aliveIds = new Set<number>();
     for (const e of engine.enemies) {
       if (e.dead) continue;
@@ -766,6 +772,7 @@ export class IsometricRenderer {
         updateArticulatedRig(vis.rig, {
           yaw: e.yaw,
           time: this.time + e.id * 0.7,
+          dt,
           isMoving: e.isMoving && !isProne,
           strideDist: e.strideDist,
           jumpY: 0,

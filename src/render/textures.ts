@@ -101,3 +101,197 @@ export function createCryptWallTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Generates a procedural Gothic Cathedral PMREM Environment Map (Image-Based Lighting)
+ * with cool moonlit vaulted skylight above and warm torchlit amber bands at the horizon,
+ * giving metallic steel & gold armor rich Diablo III reflections without washing out shadows.
+ */
+export function createGothicEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  // Vertical cathedral light gradient: cool indigo ceiling -> moody mid -> dark floor
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#2a3d66');
+  grad.addColorStop(0.28, '#4e6c9e');
+  grad.addColorStop(0.48, '#202638');
+  grad.addColorStop(0.62, '#16141d');
+  grad.addColorStop(1.0, '#07080d');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Cool clerestory cathedral window highlights (upper hemisphere)
+  for (let i = 0; i < 4; i++) {
+    const x = 64 + i * 128;
+    const wGrad = ctx.createRadialGradient(x, 62, 6, x, 62, 48);
+    wGrad.addColorStop(0, 'rgba(180, 215, 255, 0.95)');
+    wGrad.addColorStop(0.5, 'rgba(110, 150, 220, 0.35)');
+    wGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = wGrad;
+    ctx.fillRect(x - 50, 12, 100, 100);
+  }
+
+  // Warm torchlight reflection bands along the horizon
+  for (let i = 0; i < 6; i++) {
+    const x = 42 + i * 86;
+    const tGrad = ctx.createRadialGradient(x, 140, 4, x, 140, 42);
+    tGrad.addColorStop(0, 'rgba(255, 190, 95, 0.95)');
+    tGrad.addColorStop(0.45, 'rgba(255, 115, 35, 0.45)');
+    tGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = tGrad;
+    ctx.fillRect(x - 45, 95, 90, 90);
+  }
+
+  const eqTex = new THREE.CanvasTexture(c);
+  eqTex.mapping = THREE.EquirectangularReflectionMapping;
+  eqTex.colorSpace = THREE.SRGBColorSpace;
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envTex = pmrem.fromEquirectangular(eqTex).texture;
+  eqTex.dispose();
+  pmrem.dispose();
+  return envTex;
+}
+
+export interface PbrTextureSet {
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+}
+
+const pbrCache = new Map<string, PbrTextureSet>();
+
+/**
+ * Procedural PBR micro-detail texture sets (bump + roughness) for Hammered Steel Plate,
+ * Overlapping Scale/Chainmail, Stitched Leather, and Woven Gothic Cloth.
+ */
+export function getArmorTextureSet(kind: 'plate' | 'scale' | 'leather' | 'cloth'): PbrTextureSet {
+  const cached = pbrCache.get(kind);
+  if (cached) return cached;
+
+  const [bCanvas, bCtx] = createCanvas(256);
+  const [rCanvas, rCtx] = createCanvas(256);
+
+  if (kind === 'plate') {
+    // Hammered steel with brushed grain, armor plate seams, and battle scratches
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, 256, 256);
+    rCtx.fillStyle = '#525252';
+    rCtx.fillRect(0, 0, 256, 256);
+
+    for (let i = 0; i < 220; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const rad = 4 + Math.random() * 14;
+      const v = 112 + Math.floor(Math.random() * 32);
+      bCtx.fillStyle = `rgb(${v},${v},${v})`;
+      bCtx.beginPath();
+      bCtx.arc(x, y, rad, 0, Math.PI * 2);
+      bCtx.fill();
+
+      const rv = 60 + Math.floor(Math.random() * 55);
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.beginPath();
+      rCtx.arc(x, y, rad * 0.8, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+    // Fine battle scratches
+    bCtx.strokeStyle = 'rgba(40,40,40,0.45)';
+    bCtx.lineWidth = 1.2;
+    rCtx.strokeStyle = 'rgba(180,180,180,0.5)';
+    for (let s = 0; s < 35; s++) {
+      const sx = Math.random() * 256;
+      const sy = Math.random() * 256;
+      const len = 10 + Math.random() * 36;
+      const ang = Math.random() * Math.PI;
+      bCtx.beginPath();
+      bCtx.moveTo(sx, sy);
+      bCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+      bCtx.stroke();
+      rCtx.beginPath();
+      rCtx.moveTo(sx, sy);
+      rCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+      rCtx.stroke();
+    }
+  } else if (kind === 'scale') {
+    // Overlapping gothic scale / chainmail rings
+    bCtx.fillStyle = '#383838';
+    bCtx.fillRect(0, 0, 256, 256);
+    rCtx.fillStyle = '#a8a8a8';
+    rCtx.fillRect(0, 0, 256, 256);
+
+    const step = 22;
+    for (let row = 0; row < 14; row++) {
+      const ox = (row % 2) * (step / 2);
+      for (let col = -1; col < 13; col++) {
+        const cx = col * step + ox;
+        const cy = row * (step * 0.78);
+        const g = bCtx.createRadialGradient(cx, cy - 3, 2, cx, cy, step * 0.65);
+        g.addColorStop(0, '#e8e8e8');
+        g.addColorStop(0.7, '#999999');
+        g.addColorStop(1, '#262626');
+        bCtx.fillStyle = g;
+        bCtx.beginPath();
+        bCtx.arc(cx, cy, step * 0.56, 0, Math.PI * 2);
+        bCtx.fill();
+
+        rCtx.fillStyle = '#686868';
+        rCtx.beginPath();
+        rCtx.arc(cx, cy - 2, step * 0.42, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+    }
+  } else if (kind === 'leather') {
+    // Pebbled dark leather grain + stitched seam lines
+    bCtx.fillStyle = '#787878';
+    bCtx.fillRect(0, 0, 256, 256);
+    rCtx.fillStyle = '#c8c8c8';
+    rCtx.fillRect(0, 0, 256, 256);
+
+    for (let i = 0; i < 900; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const v = 90 + Math.floor(Math.random() * 65);
+      bCtx.fillStyle = `rgb(${v},${v},${v})`;
+      bCtx.fillRect(x, y, 3, 3);
+    }
+    bCtx.strokeStyle = '#303030';
+    bCtx.setLineDash([5, 4]);
+    bCtx.lineWidth = 2;
+    bCtx.strokeRect(8, 8, 240, 240);
+  } else {
+    // Woven gothic robe / cloak cloth cross-hatch
+    bCtx.fillStyle = '#787878';
+    bCtx.fillRect(0, 0, 256, 256);
+    rCtx.fillStyle = '#e0e0e0';
+    rCtx.fillRect(0, 0, 256, 256);
+
+    for (let y = 0; y < 256; y += 4) {
+      bCtx.fillStyle = y % 8 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.14)';
+      bCtx.fillRect(0, y, 256, 2);
+    }
+    for (let x = 0; x < 256; x += 4) {
+      bCtx.fillStyle = x % 8 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.14)';
+      bCtx.fillRect(x, 0, 2, 256);
+    }
+  }
+
+  const wrap = (canvas: HTMLCanvasElement) => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    return tex;
+  };
+
+  const set: PbrTextureSet = {
+    bumpMap: wrap(bCanvas),
+    roughnessMap: wrap(rCanvas),
+  };
+  pbrCache.set(kind, set);
+  return set;
+}
+
