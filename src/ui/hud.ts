@@ -269,13 +269,15 @@ export class GameHUD {
     this.engine.paused = true;
     const p = this.engine.player;
 
+    const enc = this.engine.getEncumbrance();
     const shopHtml = TOWN_SHOP_IDS.map((id) => {
       const def = ITEMS[id];
       const canAfford = p.gold >= def.valueGold;
+      const wt = this.engine.getItemWeight(id);
       return `
         <div class="item-row">
           <div>
-            <div class="rarity-${def.rarity}" style="font-weight:700">${def.name}${def.requiresAttunement ? ' ★' : ''}</div>
+            <div class="rarity-${def.rarity}" style="font-weight:700">${def.name}${def.requiresAttunement ? ' ★' : ''} <span style="font-size:11px;color:#9e9689;">(${wt} lb)</span></div>
             <div style="font-size:12px;color:#9e9689">${def.description}</div>
           </div>
           <button class="gothic-btn" data-buy="${id}" ${canAfford ? '' : 'style="opacity:0.45"'}>Buy (${def.valueGold}g)</button>
@@ -289,9 +291,10 @@ export class GameHUD {
             .map((inst) => {
               const def = ITEMS[inst.defId];
               const val = Math.max(5, Math.floor((def?.valueGold ?? 10) * 0.5));
+              const wt = this.engine.getItemWeight(inst.defId);
               return `
                 <div class="item-row">
-                  <div class="rarity-${def.rarity}" style="font-size:13px;font-weight:700">${def.name}</div>
+                  <div class="rarity-${def.rarity}" style="font-size:13px;font-weight:700">${def.name} <span style="font-size:11px;color:#9e9689;">(${wt} lb)</span></div>
                   <button class="gothic-btn" data-sell="${inst.uid}">Sell (+${val}g)</button>
                 </div>`;
             })
@@ -311,7 +314,7 @@ export class GameHUD {
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
             <div>
               <div style="font-family:'Cinzel',serif;font-size:22px;color:#f3dfb0;">SANCTUARY CAMP — TOWN PORTAL</div>
-              <div style="font-size:13px;color:#ffd766;">Gold: ${p.gold}g • Potions: ${p.potions} • HP: ${p.hp}/${p.maxHp}</div>
+              <div style="font-size:13px;color:#ffd766;">Gold: ${p.gold}g • Potions: ${p.potions} • HP: ${p.hp}/${p.maxHp} • Carry: ${enc.weight}/${enc.normalCap} lb${enc.status !== 'light' ? ` (${enc.status.toUpperCase()})` : ''}</div>
             </div>
             <div style="display:flex;gap:8px;">
               <button id="town-rest-btn" class="gothic-btn" style="border-color:#58e68d;color:#6ee79a;">Long Rest (Free)</button>
@@ -406,6 +409,15 @@ export class GameHUD {
     const armor = ITEMS[p.equipment.armor.defId];
     const offhand = p.equipment.offhand ? ITEMS[p.equipment.offhand.defId] : null;
     const attunedCount = this.engine.getAttunedCount();
+    const enc = this.engine.getEncumbrance();
+    const encColor = enc.status === 'heavy' ? '#ff5555' : enc.status === 'encumbered' ? '#ffb84d' : '#6ee79a';
+    const encLabel =
+      enc.status === 'heavy'
+        ? 'HEAVILY ENCUMBERED (-50% Speed, -65% Attack Speed, No Roll)'
+        : enc.status === 'encumbered'
+          ? 'ENCUMBERED (-25% Speed, -30% Attack Speed)'
+          : 'Light Load';
+    const encPct = Math.min(100, (enc.weight / Math.max(1, enc.maxCap)) * 100);
 
     const abHtml = (['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'] as Ability[])
       .map((ab) => {
@@ -418,10 +430,11 @@ export class GameHUD {
       .map((t, idx) => {
         if (!t) return `<div class="item-row"><span style="color:#666">Trinket Slot ${idx + 1} (Empty)</span></div>`;
         const def = ITEMS[t.defId];
+        const wt = this.engine.getItemWeight(t.defId);
         return `
           <div class="item-row">
             <div>
-              <div class="rarity-${def.rarity}" style="font-weight:700">${def.name}${def.requiresAttunement ? ' ★' : ''}</div>
+              <div class="rarity-${def.rarity}" style="font-weight:700">${def.name}${def.requiresAttunement ? ' ★' : ''} <span style="font-size:11px;color:#9e9689;">(${wt} lb)</span></div>
               <div style="font-size:12px;color:#9e9689">${def.description}</div>
             </div>
             <button class="gothic-btn" data-unequip-trinket="${idx}">Unequip</button>
@@ -435,7 +448,9 @@ export class GameHUD {
         : p.inventory
             .map((inst) => {
               const def = ITEMS[inst.defId];
-              const badges: string[] = [];
+              const wt = this.engine.getItemWeight(inst.defId);
+              const badges: string[] = [`${wt} lb`];
+              if (def.carryCapacityBonus) badges.push(`+${def.carryCapacityBonus} lb Cap`);
               if (def.attackBonus) badges.push(`+${def.attackBonus} Atk`);
               if (def.damageDice) badges.push(`${def.damageDice[0]}d${def.damageDice[1]}`);
               if (def.mastery) badges.push(def.mastery);
@@ -447,7 +462,10 @@ export class GameHUD {
                     <div class="rarity-${def.rarity}" style="font-weight:700">${def.name} ${def.requiresAttunement ? '★' : ''} <span style="font-size:11px;color:#8cc8ff;">${badges.join(' • ')}</span></div>
                     <div style="font-size:12px;color:#9e9689">${def.description}</div>
                   </div>
-                  <button class="gothic-btn" data-equip="${inst.uid}">Equip</button>
+                  <div style="display:flex;gap:6px;">
+                    <button class="gothic-btn" data-equip="${inst.uid}">Equip</button>
+                    <button class="gothic-btn" data-drop="${inst.uid}" style="border-color:#7a3838;color:#e08a8a;">Drop</button>
+                  </div>
                 </div>`;
             })
             .join('');
@@ -470,29 +488,39 @@ export class GameHUD {
             <div>
               <div class="section-label" style="margin-top:0;">Ability Scores</div>
               <div class="ability-grid">${abHtml}</div>
-              <div class="stat-pills" style="flex-wrap:wrap;margin-bottom:12px;">
+              <div class="stat-pills" style="flex-wrap:wrap;margin-bottom:10px;">
                 <span class="stat-pill">AC ${this.engine.getPlayerAC()}</span>
                 <span class="stat-pill">HP ${p.hp}/${p.maxHp}</span>
                 <span class="stat-pill">Gold ${p.gold}g</span>
                 <span class="stat-pill">Kills ${p.kills}</span>
               </div>
+              <div style="background:rgba(15,18,26,0.75);border:1px solid rgba(180,150,95,0.28);border-radius:6px;padding:8px 10px;margin-bottom:12px;">
+                <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+                  <span style="color:${encColor};font-weight:700;">⚖ ${enc.weight} / ${enc.normalCap} lb${enc.packBonus > 0 ? ` (+${enc.packBonus} Pack)` : ''}</span>
+                  <span style="color:${encColor};font-size:11px;">${encLabel}</span>
+                </div>
+                <div style="height:6px;background:rgba(255,255,255,0.08);border-radius:3px;overflow:hidden;">
+                  <div style="height:100%;width:${encPct}%;background:${encColor};transition:width 0.2s;"></div>
+                </div>
+                <div style="font-size:10px;color:#8a8478;margin-top:4px;">Encumbered &gt; ${enc.normalCap} lb • Heavy &gt; ${enc.heavyCap} lb • Max ${enc.maxCap} lb (Buy Packs in Town [T])</div>
+              </div>
 
               <div class="section-label">Equipped Gear</div>
               <div class="item-row">
                 <div>
-                  <div class="rarity-${weapon.rarity}" style="font-weight:700">Weapon: ${weapon.name}</div>
+                  <div class="rarity-${weapon.rarity}" style="font-weight:700">Weapon: ${weapon.name} <span style="font-size:11px;color:#9e9689;">(${this.engine.getItemWeight(weapon.id)} lb)</span></div>
                   <div style="font-size:12px;color:#9e9689">Mastery: ${weapon.mastery ?? 'None'} • ${weapon.description}</div>
                 </div>
               </div>
               <div class="item-row">
                 <div>
-                  <div class="rarity-${armor.rarity}" style="font-weight:700">Armor: ${armor.name}</div>
+                  <div class="rarity-${armor.rarity}" style="font-weight:700">Armor: ${armor.name} <span style="font-size:11px;color:#9e9689;">(${this.engine.getItemWeight(armor.id)} lb)</span></div>
                   <div style="font-size:12px;color:#9e9689">${armor.description}</div>
                 </div>
               </div>
               ${
                 offhand
-                  ? `<div class="item-row"><div><div class="rarity-${offhand.rarity}" style="font-weight:700">Offhand: ${offhand.name}</div><div style="font-size:12px;color:#9e9689">${offhand.description}</div></div></div>`
+                  ? `<div class="item-row"><div><div class="rarity-${offhand.rarity}" style="font-weight:700">Offhand: ${offhand.name} <span style="font-size:11px;color:#9e9689;">(${this.engine.getItemWeight(offhand.id)} lb)</span></div><div style="font-size:12px;color:#9e9689">${offhand.description}</div></div></div>`
                   : ''
               }
               ${trinketHtml}
@@ -523,6 +551,13 @@ export class GameHUD {
       btn.addEventListener('click', () => {
         const uid = btn.getAttribute('data-equip')!;
         this.engine.equipItem(uid);
+        this.renderCharacterSheetModal();
+      });
+    });
+    this.modalRoot.querySelectorAll('[data-drop]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = btn.getAttribute('data-drop')!;
+        this.engine.dropInventoryItem(uid);
         this.renderCharacterSheetModal();
       });
     });
@@ -734,6 +769,13 @@ export class GameHUD {
           })()
       : '';
 
+    const enc = this.engine.getEncumbrance();
+    const encPillStyle =
+      enc.status === 'heavy'
+        ? 'color:#ff5555;border-color:#b81d24;'
+        : enc.status === 'encumbered'
+          ? 'color:#ffb84d;border-color:#b87a1d;'
+          : '';
     this.hudRoot.innerHTML = `
       <div class="hud-top-left">
         <div class="hero-plate">
@@ -746,7 +788,9 @@ export class GameHUD {
             <span class="stat-pill">AC ${this.engine.getPlayerAC()}</span>
             <span class="stat-pill">DC ${this.engine.getSpellSaveDC()}</span>
             <span class="stat-pill" style="color:#ffd766">${p.gold}g</span>
+            <span class="stat-pill" style="${encPillStyle}" title="Carry Weight (${enc.weight} / ${enc.normalCap} lb)">⚖ ${enc.weight}/${enc.normalCap} lb</span>
             <span class="stat-pill">Kills ${p.kills}</span>
+            ${enc.status !== 'light' ? `<span class="stat-pill" style="${encPillStyle}">${enc.status === 'heavy' ? 'HEAVY!' : 'ENCUMBERED'}</span>` : ''}
             ${this.engine.isInCombat() ? '<span class="stat-pill" style="color:#ff6b6b;border-color:#b81d24;">⚔ COMBAT</span>' : ''}
           </div>
           ${p.concentration ? `<div style="margin-top:5px;font-size:11px;color:#ffe07d;">✦ Concentrating: ${SKILLS[p.concentration.skillId]?.name} (${p.concentration.remaining.toFixed(1)}s)</div>` : ''}

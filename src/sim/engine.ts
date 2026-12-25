@@ -199,6 +199,9 @@ export const SRD_FEATS: FeatDef[] = [
 
 export const TOWN_SHOP_IDS = [
   'potion_healing',
+  'explorer_pack',
+  'adventurer_haversack',
+  'bag_of_holding',
   'longsword_p1',
   'greataxe_p1',
   'rapier_p1',
@@ -786,6 +789,59 @@ export class GameEngine {
     return pb + abilityMod(stats[ab]) + bonus;
   }
 
+  public getItemWeight(defId: string): number {
+    const def = ITEMS[defId];
+    if (!def) return 0;
+    if (def.weight !== undefined) return def.weight;
+    if (def.slot === 'armor') return 15;
+    if (def.slot === 'offhand') return 6;
+    if (def.slot === 'weapon') return def.isTwoHanded ? 6 : 3;
+    if (def.slot === 'consumable') return 0.5;
+    return 1;
+  }
+
+  public getEncumbrance(): {
+    weight: number;
+    normalCap: number;
+    heavyCap: number;
+    maxCap: number;
+    packBonus: number;
+    status: 'light' | 'encumbered' | 'heavy';
+  } {
+    const stats = this.getEffectiveStats();
+    let packBonus = 0;
+    for (const item of this.getEquippedItems()) {
+      if (item.carryCapacityBonus) packBonus += item.carryCapacityBonus;
+    }
+
+    let weight = this.player.potions * 0.5 + this.player.gold / 50;
+    const eq = this.player.equipment;
+    if (eq.weapon) weight += this.getItemWeight(eq.weapon.defId);
+    if (eq.offhand) weight += this.getItemWeight(eq.offhand.defId);
+    if (eq.armor) weight += this.getItemWeight(eq.armor.defId);
+    for (const t of eq.trinkets) {
+      if (t) weight += this.getItemWeight(t.defId);
+    }
+    for (const inst of this.player.inventory) {
+      weight += this.getItemWeight(inst.defId);
+    }
+
+    const normalCap = stats.STR * 5 + packBonus;
+    const heavyCap = stats.STR * 10 + Math.round(packBonus * 1.5);
+    const maxCap = stats.STR * 15 + packBonus * 2;
+    const status: 'light' | 'encumbered' | 'heavy' =
+      weight > heavyCap ? 'heavy' : weight > normalCap ? 'encumbered' : 'light';
+
+    return {
+      weight: Math.round(weight * 10) / 10,
+      normalCap,
+      heavyCap,
+      maxCap,
+      packBonus,
+      status,
+    };
+  }
+
   public getPlayerSpeed(): number {
     const sp = SPECIES[this.player.speciesId];
     let speed = 5.8 + sp.speedBonus;
@@ -795,6 +851,9 @@ export class GameEngine {
     if (this.player.feats.includes('alert')) speed += 0.75;
     if (this.hasCondition(this.player.conditions, 'Blessed')) speed += 1.4;
     if (this.hasCondition(this.player.conditions, 'Slowed')) speed *= 0.65;
+    const enc = this.getEncumbrance();
+    if (enc.status === 'heavy') speed *= 0.5;
+    else if (enc.status === 'encumbered') speed *= 0.75;
     return speed;
   }
 
@@ -825,6 +884,8 @@ export class GameEngine {
 
   public triggerJump(dirX?: number, dirZ?: number): void {
     if (this.player.dead || this.paused || !this.player.body.grounded || this.player.dashTimer > 0) return;
+    const enc = this.getEncumbrance();
+    const jumpScale = enc.status === 'heavy' ? 0.65 : enc.status === 'encumbered' ? 0.85 : 1.0;
     const b = this.player.body;
     // Compute true ballistic takeoff vector: if directional keys are held, launch cleanly along them;
     // otherwise preserve existing ground momentum (or a small forward hop if standing still).
@@ -833,16 +894,16 @@ export class GameEngine {
       const nx = dirX / len;
       const nz = dirZ / len;
       this.player.yaw = Math.atan2(nx, nz);
-      const launchSpeed = Math.max(this.getPlayerSpeed() * 1.15, 7.6);
+      const launchSpeed = Math.max(this.getPlayerSpeed() * 1.15, 7.6 * jumpScale);
       b.vx = nx * launchSpeed;
       b.vz = nz * launchSpeed;
       this.player.moveTarget = null;
     } else if (Math.hypot(b.vx, b.vz) < 0.8) {
-      b.vx = Math.sin(this.player.yaw) * 2.8;
-      b.vz = Math.cos(this.player.yaw) * 2.8;
+      b.vx = Math.sin(this.player.yaw) * 2.8 * jumpScale;
+      b.vz = Math.cos(this.player.yaw) * 2.8 * jumpScale;
     }
     b.vy = 0;
-    applyImpulse(b, 0, 9.4 * b.mass, 0);
+    applyImpulse(b, 0, 9.4 * jumpScale * b.mass, 0);
     this.player.jumpY = b.y;
     this.player.jumpVy = b.vy;
     this.spawnVfx({
@@ -858,6 +919,13 @@ export class GameEngine {
 
   public triggerDash(targetWx: number, targetWz: number): void {
     if (this.player.dead || this.paused || this.player.dashCooldown > 0 || !this.player.body.grounded) return;
+    const enc = this.getEncumbrance();
+    if (enc.status === 'heavy') {
+      this.player.dashCooldown = 0.7;
+      this.emitFloat(this.player.wx, 2.3, this.player.wz, 'TOO HEAVY TO ROLL!', '#ff6b6b', false, true);
+      soundFX.playFootstep();
+      return;
+    }
     const dx = targetWx - this.player.wx;
     const dz = targetWz - this.player.wz;
     const len = Math.hypot(dx, dz) || 1;
@@ -905,7 +973,8 @@ export class GameEngine {
     this.player.dashDuration = 0.34;
     this.player.dashTimer = 0.34;
     this.player.invulnTimer = 0.36;
-    this.player.dashCooldown = this.player.classId === 'rogue' ? 2.2 : 3.2;
+    const baseDashCd = this.player.classId === 'rogue' ? 2.2 : 3.2;
+    this.player.dashCooldown = enc.status === 'encumbered' ? baseDashCd * 1.35 : baseDashCd;
     this.player.moveTarget = null;
     this.spawnVfx({
       kind: 'blink',
@@ -1015,7 +1084,10 @@ export class GameEngine {
         : skill.isWeaponAttack
           ? 'melee'
           : 'cast';
-    this.player.attackAnimDuration = skill.id === 'whirlwind_cleave' ? 0.38 : 0.3;
+    const enc = this.getEncumbrance();
+    const encAttackMult = enc.status === 'heavy' ? 1.65 : enc.status === 'encumbered' ? 1.3 : 1.0;
+
+    this.player.attackAnimDuration = (skill.id === 'whirlwind_cleave' ? 0.38 : 0.3) * encAttackMult;
     this.player.attackAnimTimer = this.player.attackAnimDuration;
 
     const hasteMult = this.hasCondition(this.player.conditions, 'Raging') ? 0.62 : 1.0;
@@ -1028,7 +1100,7 @@ export class GameEngine {
     if (skill.id === 'weapon_strike' && weapon.attackCooldown) {
       cd = weapon.attackCooldown;
     }
-    this.player.cooldowns[skillId] = cd * hasteMult * extraAttackMult;
+    this.player.cooldowns[skillId] = cd * hasteMult * extraAttackMult * encAttackMult;
 
     this.executeSkillEffect(skill, targetWx, targetWz, dirX, dirZ);
     if (this.training.active && slotIndex > 0 && !this.training.usedSkill) {
@@ -1613,17 +1685,31 @@ export class GameEngine {
   }
 
   private dropLootForEnemy(enemy: EnemyEntity): void {
-    // Always drop gold
-    const gold = Math.round((8 + Math.random() * 14) * (enemy.isElite ? 3 : 1) * this.floor.floorNumber);
-    this.lootDrops.push({
-      id: this.nextId++,
-      wx: enemy.wx + (Math.random() - 0.5) * 0.9,
-      wz: enemy.wz + (Math.random() - 0.5) * 0.9,
-      kind: 'gold',
-      goldAmount: gold,
-      rarity: 'common',
-      label: `${gold} Gold`,
-    });
+    // Practice dummies don't carry gold or treasure
+    if (enemy.def.isStationary) return;
+
+    // Gold drop proportional to SRD 5.2 monster strength (CR, XP, Elite/Boss tier, and floor depth)
+    const powerBase = Math.max(4, enemy.def.cr * 22 + enemy.def.xp * 0.08);
+    const tierMult = enemy.def.isBoss ? 2.2 : enemy.isElite ? 1.85 : 1.0;
+    const floorMult = 1 + Math.max(0, this.floor.floorNumber - 1) * 0.25;
+    const variance = 0.78 + Math.random() * 0.44;
+    const totalGold = Math.max(3, Math.round(powerBase * tierMult * floorMult * variance));
+
+    // Bosses burst into a Diablo-style shower of 4 gold piles; regular/elite foes drop 1 pile
+    const piles = enemy.def.isBoss ? 4 : 1;
+    const perPile = Math.max(1, Math.round(totalGold / piles));
+    for (let i = 0; i < piles; i++) {
+      const spread = piles > 1 ? 1.8 : 0.9;
+      this.lootDrops.push({
+        id: this.nextId++,
+        wx: enemy.wx + (Math.random() - 0.5) * spread,
+        wz: enemy.wz + (Math.random() - 0.5) * spread,
+        kind: 'gold',
+        goldAmount: perPile,
+        rarity: 'common',
+        label: `${perPile} Gold`,
+      });
+    }
 
     // Elites drop Arcane Focus Mote (restores a 1st-level spell slot or heals!)
     if (enemy.isElite) {
@@ -1674,6 +1760,19 @@ export class GameEngine {
     const idx = this.lootDrops.findIndex((d) => d.id === dropId);
     if (idx === -1) return;
     const drop = this.lootDrops[idx];
+
+    // Check max carrying capacity before picking up physical gear
+    const prevEnc = this.getEncumbrance();
+    if (drop.kind === 'item' && drop.item) {
+      const addWeight = this.getItemWeight(drop.item.defId);
+      if (prevEnc.weight + addWeight > prevEnc.maxCap) {
+        this.emitFloat(this.player.wx, 2.35, this.player.wz, 'OVERBURDENED! Sell (T) or Drop (I)', '#ff5555', false, true);
+        this.log(`Too heavy to carry ${drop.label} (${addWeight} lb)! Sell gear in Town (T), drop items (I), or equip a Pack.`, 'system');
+        soundFX.playFootstep();
+        return;
+      }
+    }
+
     this.lootDrops.splice(idx, 1);
 
     if (drop.kind === 'gold') {
@@ -1695,9 +1794,39 @@ export class GameEngine {
       } else {
         this.player.inventory.push(drop.item);
         this.emitFloat(this.player.wx, 2.3, this.player.wz, `Looted: ${def.name}`, '#ffd966', false, true);
-        this.log(`Acquired [${def.rarity.toUpperCase()}] ${def.name}! Open Inventory (I) to equip.`, 'loot');
+        this.log(`Acquired [${def.rarity.toUpperCase()}] ${def.name} (${this.getItemWeight(def.id)} lb)! Open Inventory (I) to equip.`, 'loot');
       }
       soundFX.playLoot(def.rarity === 'rare' || def.rarity === 'legendary');
+    }
+
+    const nextEnc = this.getEncumbrance();
+    if (nextEnc.status !== prevEnc.status && nextEnc.status !== 'light') {
+      const msg =
+        nextEnc.status === 'heavy'
+          ? 'HEAVILY ENCUMBERED! (-50% Speed, Slower Attacks, No Roll)'
+          : 'ENCUMBERED! (-25% Speed, Slower Attacks — Equip a Pack or Sell)';
+      this.emitFloat(this.player.wx, 2.75, this.player.wz, msg, nextEnc.status === 'heavy' ? '#ff5555' : '#ffb84d', false, true);
+      this.log(`${msg} (${nextEnc.weight}/${nextEnc.normalCap} lb)`, 'system');
+    }
+    this.onStateDirty?.();
+  }
+
+  public dropInventoryItem(uid: string): void {
+    const idx = this.player.inventory.findIndex((i) => i.uid === uid);
+    if (idx === -1) return;
+    const [inst] = this.player.inventory.splice(idx, 1);
+    const def = ITEMS[inst.defId];
+    if (def) {
+      this.lootDrops.push({
+        id: this.nextId++,
+        wx: this.player.wx + (Math.random() - 0.5) * 1.1,
+        wz: this.player.wz + (Math.random() - 0.5) * 1.1,
+        kind: 'item',
+        item: inst,
+        rarity: def.rarity,
+        label: def.name,
+      });
+      this.log(`Dropped ${def.name} (${this.getItemWeight(def.id)} lb) to lighten your load.`, 'system');
     }
     this.onStateDirty?.();
   }

@@ -78,6 +78,9 @@ export interface ItemDef {
   spellDCBonus?: number;
   speedBonus?: number; // m/s
   setAbilityScore?: Partial<AbilityScores>;
+  // Carrying capacity & weight (SRD 5.2 lb)
+  weight?: number;
+  carryCapacityBonus?: number;
   // Consumable
   healDice?: [number, number, number]; // [count, sides, flat]
   valueGold: number;

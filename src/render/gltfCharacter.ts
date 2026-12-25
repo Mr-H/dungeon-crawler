@@ -48,6 +48,7 @@ export interface GltfCharacterInstance {
   isMixamo: boolean;
   boneAttachScale: number;
   classStyle?: ClassId;
+  enemyStyle?: 'skeleton' | 'zombie' | 'ghoul' | 'wight' | 'boss';
   accentColor: string;
   cloakColor: string;
   ready: boolean;
@@ -92,6 +93,7 @@ export function createGltfCharacter(params: {
   cloakColor?: string;
   tintColor?: string;
   classStyle?: ClassId;
+  enemyStyle?: 'skeleton' | 'zombie' | 'ghoul' | 'wight' | 'boss';
   weaponId?: string;
   offhandId?: string | null;
   deChibify?: boolean;
@@ -164,6 +166,7 @@ export function createGltfCharacter(params: {
     isMixamo,
     boneAttachScale: isMixamo ? 76 : 0.88,
     classStyle: params.classStyle,
+    enemyStyle: params.enemyStyle,
     accentColor: params.accentColor,
     cloakColor: params.cloakColor ?? '#6e191e',
     ready: false,
@@ -173,8 +176,14 @@ export function createGltfCharacter(params: {
     if (!gltf) return;
     const cloned = SkeletonUtils.clone(gltf.scene);
 
-    if (params.deChibify) {
-      // Stretch KayKit Skeletons into tall, gaunt, realistic undead proportions!
+    if (params.enemyStyle === 'skeleton') {
+      // Lean, realistic adult undead skeletal warrior proportions
+      cloned.scale.set(params.scale * 0.88, params.scale * 1.03, params.scale * 0.88);
+    } else if (params.enemyStyle === 'ghoul') {
+      cloned.scale.set(params.scale * 0.86, params.scale * 0.96, params.scale * 0.9);
+    } else if (params.enemyStyle === 'zombie') {
+      cloned.scale.set(params.scale * 1.04, params.scale * 0.98, params.scale * 1.04);
+    } else if (params.deChibify) {
       cloned.scale.set(params.scale * 0.82, params.scale * 1.12, params.scale * 0.82);
     } else {
       cloned.scale.setScalar(params.scale);
@@ -194,14 +203,25 @@ export function createGltfCharacter(params: {
         if (obj.material) {
           const mat = (obj.material as THREE.MeshStandardMaterial).clone();
           if (isMixamo) {
-            // Give Mixamo Vanguard rich dark-fantasy hammered gothic steel PBR finish!
-            mat.metalness = Math.max(0.65, mat.metalness ?? 0.65);
-            mat.roughness = Math.min(0.45, Math.max(0.24, mat.roughness ?? 0.35));
+            if (params.enemyStyle === 'zombie' || params.enemyStyle === 'ghoul') {
+              mat.metalness = 0.18;
+              mat.roughness = 0.84;
+            } else if (params.enemyStyle === 'skeleton') {
+              mat.metalness = 0.42;
+              mat.roughness = 0.62;
+            } else {
+              // Give Mixamo Vanguard rich dark-fantasy hammered gothic steel PBR finish!
+              mat.metalness = Math.max(0.65, mat.metalness ?? 0.65);
+              mat.roughness = Math.min(0.45, Math.max(0.24, mat.roughness ?? 0.35));
+            }
             mat.bumpMap = platePbr.bumpMap;
             mat.bumpScale = 0.015;
           }
           if (params.tintColor && mat.color) {
-            mat.color.lerp(new THREE.Color(params.tintColor), isMixamo ? 0.42 : 0.25);
+            mat.color.lerp(
+              new THREE.Color(params.tintColor),
+              params.enemyStyle ? 0.68 : isMixamo ? 0.42 : 0.25
+            );
           }
           obj.material = mat;
           inst.materials.push(mat);
@@ -255,9 +275,10 @@ export function createGltfCharacter(params: {
       inst.leftHandBone.add(inst.leftOffhandMount);
     }
 
-    // Attach Gothic Dark-Fantasy Cape & Class Headgear to Mixamo Vanguard skeleton!
+    // Attach Gothic Dark-Fantasy Cape & Class/Undead Headgear to Mixamo skeleton!
     if (isMixamo) {
-      attachDarkFantasyDress(inst);
+      if (inst.enemyStyle) attachUndeadDress(inst);
+      else attachDarkFantasyDress(inst);
     }
 
     // Offset model down by -0.9 inside rollPivot so boots rest flush at y=0 while tumbling around waist!
@@ -375,6 +396,98 @@ function attachDarkFantasyDress(inst: GltfCharacterInstance): void {
       plume.position.set(0, 22, -8);
       plume.rotation.x = -1.05;
       inst.headBone.add(plume);
+    }
+  }
+}
+
+/** Attaches realistic dark-fantasy undead gear (skulls, glowing eyes, horned helms, sovereign crown, tattered shrouds) */
+function attachUndeadDress(inst: GltfCharacterInstance): void {
+  const style = inst.enemyStyle!;
+  const clothPbr = getArmorTextureSet('cloth');
+  const shroudMat = new THREE.MeshPhysicalMaterial({
+    color: inst.cloakColor,
+    roughness: 0.92,
+    metalness: 0.05,
+    bumpMap: clothPbr.bumpMap,
+    bumpScale: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const boneMat = new THREE.MeshStandardMaterial({
+    color: '#d8ccb2',
+    roughness: 0.65,
+    metalness: 0.08,
+  });
+  const darkIronMat = new THREE.MeshStandardMaterial({
+    color: '#222630',
+    roughness: 0.38,
+    metalness: 0.82,
+  });
+  const eyeColor =
+    style === 'boss' || style === 'wight'
+      ? '#00ffd5'
+      : style === 'zombie'
+        ? '#88ff44'
+        : '#ff3b22';
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: eyeColor,
+    emissive: eyeColor,
+    emissiveIntensity: 3.2,
+  });
+
+  // Tattered crypt shroud/cape on spine (except feral ghouls)
+  if (inst.spineBone && style !== 'ghoul') {
+    const capeGroup = new THREE.Group();
+    capeGroup.position.set(0, 18, -16);
+    const capeW = style === 'boss' ? 62 : 48;
+    const capeH = style === 'boss' ? 112 : 92;
+    const cape = new THREE.Mesh(new THREE.BoxGeometry(capeW, capeH, 3), shroudMat);
+    cape.position.set(0, -capeH / 2, -8);
+    cape.rotation.x = 0.22;
+    cape.castShadow = true;
+    capeGroup.add(cape);
+    inst.spineBone.add(capeGroup);
+  }
+
+  // Headgear + Glowing Undead Eyes (Mixamo head bone faces +Z in local cm space)
+  if (inst.headBone) {
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(2.4, 8, 8), eyeMat);
+    eyeL.position.set(-4.6, 8, 12.8);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 4.6;
+    inst.headBone.add(eyeL, eyeR);
+
+    if (style === 'skeleton') {
+      // Sculpted bone skull faceplate + cranium over the helmet
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(12.8, 14, 12), boneMat);
+      skull.position.set(0, 10, 1.5);
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(11, 8, 10), boneMat);
+      jaw.position.set(0, 1.5, 5.5);
+      inst.headBone.add(skull, jaw);
+    } else if (style === 'wight' || style === 'boss') {
+      // Curved obsidian death-knight war horns
+      const hornGeo = new THREE.ConeGeometry(3.2, 22, 8);
+      const hornL = new THREE.Mesh(hornGeo, darkIronMat);
+      hornL.position.set(-12, 20, -1);
+      hornL.rotation.z = 0.55;
+      hornL.rotation.x = 0.25;
+      const hornR = new THREE.Mesh(hornGeo, darkIronMat);
+      hornR.position.set(12, 20, -1);
+      hornR.rotation.z = -0.55;
+      hornR.rotation.x = 0.25;
+      inst.headBone.add(hornL, hornR);
+
+      if (style === 'boss') {
+        // 5-spired glowing Sovereign Crown for Lord Malakor
+        const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 4, 16, 1, true), darkIronMat);
+        crownBand.position.set(0, 18, 0);
+        inst.headBone.add(crownBand);
+        for (let i = 0; i < 5; i++) {
+          const ang = (i / 5) * Math.PI * 2;
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(2.2, 13, 6), eyeMat);
+          spire.position.set(Math.sin(ang) * 13, 25, Math.cos(ang) * 13);
+          inst.headBone.add(spire);
+        }
+      }
     }
   }
 }

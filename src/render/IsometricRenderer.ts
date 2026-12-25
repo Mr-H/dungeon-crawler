@@ -974,19 +974,48 @@ export class IsometricRenderer {
             e.def.meshStyle === 'zombie' ||
             e.def.meshStyle === 'ghoul';
           if (useGltf) {
-            const url =
-              e.def.isBoss || e.def.meshStyle === 'wight'
-                ? '/models/Skeleton_Mage.glb'
-                : '/models/Skeleton_Warrior.glb';
+            const enemyStyle: 'skeleton' | 'zombie' | 'ghoul' | 'wight' | 'boss' = e.def.isBoss
+              ? 'boss'
+              : e.def.meshStyle === 'wight'
+                ? 'wight'
+                : e.def.meshStyle === 'zombie'
+                  ? 'zombie'
+                  : e.def.meshStyle === 'ghoul'
+                    ? 'ghoul'
+                    : 'skeleton';
+            const enemyTint: Record<typeof enemyStyle, string> = {
+              skeleton: '#8f8875',
+              zombie: '#4b633d',
+              ghoul: '#6e323b',
+              wight: '#1f2636',
+              boss: '#151a26',
+            };
+            const enemyCloak: Record<typeof enemyStyle, string> = {
+              skeleton: '#2d2825',
+              zombie: '#333626',
+              ghoul: '#3d1920',
+              wight: '#1e1930',
+              boss: '#4a101c',
+            };
             const gltf = createGltfCharacter({
-              modelUrl: url,
-              scale: e.def.isBoss ? 1.38 : e.isElite ? 1.05 : 0.88,
+              modelUrl: '/models/Soldier.glb',
+              scale: e.def.isBoss ? 1.42 : e.isElite ? 1.24 : 1.08,
               ringColor: e.def.isBoss ? '#00ffd5' : e.isElite ? '#ffaa22' : '#c93838',
               ringRadius: e.def.size * 1.05,
               accentColor: e.def.accentColor,
-              tintColor: e.def.meshStyle === 'zombie' ? '#587846' : e.def.meshStyle === 'ghoul' ? '#7a4452' : undefined,
-              weaponId: e.def.isBoss ? 'vorpal_greatsword' : e.def.isRanged ? 'longbow' : 'longsword',
-              deChibify: true,
+              cloakColor: enemyCloak[enemyStyle],
+              tintColor: enemyTint[enemyStyle],
+              enemyStyle,
+              weaponId: e.def.isBoss
+                ? 'vorpal_greatsword'
+                : e.def.isRanged
+                  ? 'longbow'
+                  : enemyStyle === 'wight'
+                    ? 'greatsword'
+                    : enemyStyle === 'ghoul'
+                      ? 'dagger_twin'
+                      : 'longsword',
+              offhandId: enemyStyle === 'skeleton' && !e.def.isRanged ? 'shield' : null,
               fallbackRoot: rig.hips,
             });
             rig.root.add(gltf.root);

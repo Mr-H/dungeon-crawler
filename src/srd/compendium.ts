@@ -26,6 +26,7 @@ export const ITEMS: Record<string, ItemDef> = {
     mastery: 'Sap',
     attackCooldown: 0.72,
     range: 2.4,
+    weight: 3,
     valueGold: 15,
   },
   greataxe: {
@@ -41,6 +42,7 @@ export const ITEMS: Record<string, ItemDef> = {
     isTwoHanded: true,
     attackCooldown: 0.95,
     range: 2.7,
+    weight: 7,
     valueGold: 30,
   },
   greatsword: {
@@ -56,6 +58,7 @@ export const ITEMS: Record<string, ItemDef> = {
     isTwoHanded: true,
     attackCooldown: 0.92,
     range: 2.8,
+    weight: 6,
     valueGold: 50,
   },
   maul: {
@@ -69,6 +72,7 @@ export const ITEMS: Record<string, ItemDef> = {
     mastery: 'Push',
     attackCooldown: 0.78,
     range: 2.4,
+    weight: 5,
     valueGold: 15,
   },
   battleaxe: {
@@ -82,6 +86,7 @@ export const ITEMS: Record<string, ItemDef> = {
     mastery: 'Topple',
     attackCooldown: 0.76,
     range: 2.4,
+    weight: 4,
     valueGold: 15,
   },
   mace: {
@@ -95,6 +100,7 @@ export const ITEMS: Record<string, ItemDef> = {
     mastery: 'Sap',
     attackCooldown: 0.7,
     range: 2.3,
+    weight: 4,
     valueGold: 10,
   },
   shortsword: {
@@ -110,6 +116,7 @@ export const ITEMS: Record<string, ItemDef> = {
     isLight: true,
     attackCooldown: 0.54,
     range: 2.1,
+    weight: 2,
     valueGold: 10,
   },
   dagger_twin: {
@@ -125,6 +132,7 @@ export const ITEMS: Record<string, ItemDef> = {
     isLight: true,
     attackCooldown: 0.48,
     range: 2.0,
+    weight: 2,
     valueGold: 12,
   },
   quarterstaff: {
@@ -138,6 +146,7 @@ export const ITEMS: Record<string, ItemDef> = {
     mastery: 'Topple',
     attackCooldown: 0.78,
     range: 2.4,
+    weight: 4,
     valueGold: 8,
   },
   longbow: {
@@ -153,6 +162,7 @@ export const ITEMS: Record<string, ItemDef> = {
     isTwoHanded: true,
     attackCooldown: 0.72,
     range: 13,
+    weight: 2,
     valueGold: 50,
   },
 
@@ -169,6 +179,7 @@ export const ITEMS: Record<string, ItemDef> = {
     attackBonus: 1,
     attackCooldown: 0.7,
     range: 2.4,
+    weight: 3,
     valueGold: 220,
   },
   greataxe_p1: {
@@ -185,6 +196,7 @@ export const ITEMS: Record<string, ItemDef> = {
     attackBonus: 1,
     attackCooldown: 0.9,
     range: 2.8,
+    weight: 7,
     valueGold: 260,
   },
   rapier_p1: {
@@ -200,6 +212,7 @@ export const ITEMS: Record<string, ItemDef> = {
     attackBonus: 1,
     attackCooldown: 0.52,
     range: 2.3,
+    weight: 2,
     valueGold: 240,
   },
   flame_tongue: {
@@ -219,6 +232,7 @@ export const ITEMS: Record<string, ItemDef> = {
     attackBonus: 1,
     attackCooldown: 0.86,
     range: 2.9,
+    weight: 6,
     valueGold: 950,
     colorHex: '#ff6a22',
   },
@@ -238,6 +252,7 @@ export const ITEMS: Record<string, ItemDef> = {
     attackBonus: 2,
     attackCooldown: 0.56,
     range: 2.5,
+    weight: 1,
     valueGold: 1200,
     colorHex: '#ffe066',
   },
@@ -258,6 +273,7 @@ export const ITEMS: Record<string, ItemDef> = {
     spellDCBonus: 2,
     attackCooldown: 0.72,
     range: 2.5,
+    weight: 4,
     valueGold: 2800,
     colorHex: '#aa66ff',
   },
@@ -278,6 +294,7 @@ export const ITEMS: Record<string, ItemDef> = {
     attackBonus: 3,
     attackCooldown: 0.82,
     range: 3.0,
+    weight: 6,
     valueGold: 5000,
     colorHex: '#ff9a2e',
   },
@@ -290,6 +307,7 @@ export const ITEMS: Record<string, ItemDef> = {
     rarity: 'common',
     description: 'Light woven robes (AC 11 + DEX).',
     baseAC: 11,
+    weight: 4,
     valueGold: 10,
   },
   leather_armor: {
@@ -299,6 +317,7 @@ export const ITEMS: Record<string, ItemDef> = {
     rarity: 'common',
     description: 'Supple riveted leather (AC 12 + DEX).',
     baseAC: 12,
+    weight: 13,
     valueGold: 45,
   },
   scale_mail: {
@@ -309,6 +328,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: 'Overlapping iron scales (AC 14 + DEX max 2).',
     baseAC: 14,
     maxDexBonus: 2,
+    weight: 45,
     valueGold: 50,
   },
   chain_mail: {
@@ -319,6 +339,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: 'Heavy interlocking mail (AC 16).',
     baseAC: 16,
     maxDexBonus: 0,
+    weight: 55,
     valueGold: 75,
   },
   plate_p1: {
@@ -329,6 +350,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: 'Masterwork gothic plate (AC 19).',
     baseAC: 19,
     maxDexBonus: 0,
+    weight: 65,
     valueGold: 1400,
   },
   robe_archmagi: {
@@ -341,6 +363,7 @@ export const ITEMS: Record<string, ItemDef> = {
     baseAC: 15,
     spellAttackBonus: 2,
     spellDCBonus: 2,
+    weight: 4,
     valueGold: 4200,
   },
   shield: {
@@ -350,6 +373,7 @@ export const ITEMS: Record<string, ItemDef> = {
     rarity: 'common',
     description: 'Sturdy iron-rimmed shield (+2 AC).',
     acBonus: 2,
+    weight: 6,
     valueGold: 15,
   },
   shield_p1: {
@@ -359,7 +383,40 @@ export const ITEMS: Record<string, ItemDef> = {
     rarity: 'uncommon',
     description: 'Warded steel shield (+3 AC).',
     acBonus: 3,
+    weight: 6,
     valueGold: 320,
+  },
+
+  // === SPECIAL PACKS & BAGS (CARRYING CAPACITY) ===
+  explorer_pack: {
+    id: 'explorer_pack',
+    name: "Explorer's Satchel",
+    slot: 'trinket',
+    rarity: 'common',
+    description: 'Reinforced leather pack. Equip to gain +35 lb Carry Capacity.',
+    weight: 2,
+    carryCapacityBonus: 35,
+    valueGold: 35,
+  },
+  adventurer_haversack: {
+    id: 'adventurer_haversack',
+    name: 'Handy Haversack',
+    slot: 'trinket',
+    rarity: 'uncommon',
+    description: 'Enchanted side-pouches. Equip to gain +70 lb Carry Capacity.',
+    weight: 3,
+    carryCapacityBonus: 70,
+    valueGold: 120,
+  },
+  bag_of_holding: {
+    id: 'bag_of_holding',
+    name: 'Bag of Holding',
+    slot: 'trinket',
+    rarity: 'rare',
+    description: 'SRD 5.2 extradimensional satchel. Equip to gain +160 lb Carry Capacity.',
+    weight: 15,
+    carryCapacityBonus: 160,
+    valueGold: 280,
   },
 
   // === TRINKETS (ATTUNEMENT) ===
@@ -372,6 +429,7 @@ export const ITEMS: Record<string, ItemDef> = {
     description: 'Grants +1 AC and +1 to all Saving Throws.',
     acBonus: 1,
     saveBonus: 1,
+    weight: 1,
     valueGold: 350,
   },
   boots_striding: {
@@ -382,6 +440,7 @@ export const ITEMS: Record<string, ItemDef> = {
     requiresAttunement: true,
     description: 'Increases movement speed significantly (+1.4 m/s).',
     speedBonus: 1.4,
+    weight: 2,
     valueGold: 320,
   },
   gauntlets_ogre: {
@@ -390,8 +449,9 @@ export const ITEMS: Record<string, ItemDef> = {
     slot: 'trinket',
     rarity: 'uncommon',
     requiresAttunement: true,
-    description: 'Sets your Strength score to 19.',
+    description: 'Sets your Strength score to 19 (also boosts Carry Capacity!).',
     setAbilityScore: { STR: 19 },
+    weight: 2,
     valueGold: 480,
   },
   amulet_health: {
@@ -402,6 +462,7 @@ export const ITEMS: Record<string, ItemDef> = {
     requiresAttunement: true,
     description: 'Sets your Constitution score to 19.',
     setAbilityScore: { CON: 19 },
+    weight: 1,
     valueGold: 950,
   },
   ring_protection: {
@@ -414,6 +475,7 @@ export const ITEMS: Record<string, ItemDef> = {
     acBonus: 1,
     saveBonus: 1,
     spellDCBonus: 1,
+    weight: 0.5,
     valueGold: 1050,
   },
 
@@ -1262,6 +1324,7 @@ export const LOOT_POOL_BY_TIER: Record<'common' | 'uncommon' | 'rare' | 'legenda
     'scale_mail',
     'chain_mail',
     'shield',
+    'explorer_pack',
     'potion_healing',
   ],
   uncommon: [
@@ -1269,11 +1332,12 @@ export const LOOT_POOL_BY_TIER: Record<'common' | 'uncommon' | 'rare' | 'legenda
     'greataxe_p1',
     'rapier_p1',
     'shield_p1',
+    'adventurer_haversack',
     'cloak_protection',
     'boots_striding',
     'gauntlets_ogre',
     'potion_greater_healing',
   ],
-  rare: ['flame_tongue', 'sun_blade', 'plate_p1', 'amulet_health', 'ring_protection'],
+  rare: ['flame_tongue', 'sun_blade', 'plate_p1', 'bag_of_holding', 'amulet_health', 'ring_protection'],
   legendary: ['staff_of_power', 'vorpal_greatsword', 'robe_archmagi'],
 };
