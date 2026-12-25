@@ -422,34 +422,38 @@ export function stepPhysicsBlocks(
   blocks: PhysicsBlock[],
   hero: PhysicsBody,
   floor: DungeonFloor,
-  dt: number
+  dt: number,
+  extraBodies: PhysicsBody[] = []
 ): boolean {
   let impactHappened = false;
 
-  // 1. Hero body pushing / rolling / jumping through blocks
-  const heroSpeed = Math.hypot(hero.vx, hero.vz);
-  for (const b of blocks) {
-    const dx = b.x - hero.x;
-    const dz = b.z - hero.z;
-    const dy = b.y - (hero.y + 0.75);
-    const minDist = hero.radius + b.halfSize * 1.15;
-    const dist = Math.hypot(dx, dz);
-    if (dist < minDist && Math.abs(dy) < 1.15) {
-      b.sleeping = false;
-      const nx = dist > 0.001 ? dx / dist : 1;
-      const nz = dist > 0.001 ? dz / dist : 0;
-      const pushMag = Math.max(1.6, heroSpeed * 0.52);
-      b.vx = nx * pushMag + hero.vx * 0.25;
-      b.vz = nz * pushMag + hero.vz * 0.25;
-      b.vy = Math.max(b.vy, 0.75 + heroSpeed * 0.12);
-      b.avx += nz * pushMag * 1.2;
-      b.avz -= nx * pushMag * 1.2;
-      b.avy += (Math.random() - 0.5) * 3.5;
-      // Push block cleanly outside hero cylinder
-      const pushOut = minDist - dist;
-      b.x += nx * pushOut;
-      b.z += nz * pushOut;
-      impactHappened = true;
+  // 1. Hero & companion bodies pushing / rolling / jumping through blocks
+  const movers = extraBodies.length > 0 ? [hero, ...extraBodies] : [hero];
+  for (const mover of movers) {
+    const moverSpeed = Math.hypot(mover.vx, mover.vz);
+    for (const b of blocks) {
+      const dx = b.x - mover.x;
+      const dz = b.z - mover.z;
+      const dy = b.y - (mover.y + 0.75);
+      const minDist = mover.radius + b.halfSize * 1.15;
+      const dist = Math.hypot(dx, dz);
+      if (dist < minDist && Math.abs(dy) < 1.15) {
+        b.sleeping = false;
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const nz = dist > 0.001 ? dz / dist : 0;
+        const pushMag = Math.max(1.6, moverSpeed * 0.52);
+        b.vx = nx * pushMag + mover.vx * 0.25;
+        b.vz = nz * pushMag + mover.vz * 0.25;
+        b.vy = Math.max(b.vy, 0.75 + moverSpeed * 0.12);
+        b.avx += nz * pushMag * 1.2;
+        b.avz -= nx * pushMag * 1.2;
+        b.avy += (Math.random() - 0.5) * 3.5;
+        // Push block cleanly outside character cylinder
+        const pushOut = minDist - dist;
+        b.x += nx * pushOut;
+        b.z += nz * pushOut;
+        impactHappened = true;
+      }
     }
   }
 

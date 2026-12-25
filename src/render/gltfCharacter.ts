@@ -37,10 +37,12 @@ export interface GltfCharacterInstance {
   rightHandBone: THREE.Object3D | null;
   leftHandBone: THREE.Object3D | null;
   rightArmBone: THREE.Object3D | null;
+  rightForeArmBone: THREE.Object3D | null;
   leftArmBone: THREE.Object3D | null;
   spineBone: THREE.Object3D | null;
   headBone: THREE.Object3D | null;
   rightWeaponMount: THREE.Group;
+  swingPivot: THREE.Group;
   leftOffhandMount: THREE.Group;
   materials: THREE.MeshStandardMaterial[];
   currentWeaponId: string;
@@ -141,6 +143,11 @@ export function createGltfCharacter(params: {
   }
 
   const rightWeaponMount = new THREE.Group();
+  const swingPivot = new THREE.Group();
+  swingPivot.visible = false;
+  // Mounted on rollPivot (y = 0.9) so y = +0.26 puts the swinging weapon right at torso/shoulder height (1.16m)!
+  swingPivot.position.set(0, 0.26, 0.15);
+  rollPivot.add(swingPivot);
   const leftOffhandMount = new THREE.Group();
   const isMixamo = params.modelUrl.toLowerCase().includes('soldier');
 
@@ -155,16 +162,18 @@ export function createGltfCharacter(params: {
     rightHandBone: null,
     leftHandBone: null,
     rightArmBone: null,
+    rightForeArmBone: null,
     leftArmBone: null,
     spineBone: null,
     headBone: null,
     rightWeaponMount,
+    swingPivot,
     leftOffhandMount,
     materials: [],
     currentWeaponId: '',
     currentOffhandId: null,
     isMixamo,
-    boneAttachScale: isMixamo ? 76 : 0.88,
+    boneAttachScale: isMixamo ? 112 : 0.95,
     classStyle: params.classStyle,
     enemyStyle: params.enemyStyle,
     accentColor: params.accentColor,
@@ -237,6 +246,9 @@ export function createGltfCharacter(params: {
       if (!inst.rightArmBone && (n === 'mixamorigrightarm' || n === 'upperarmr' || n === 'rightarm')) {
         inst.rightArmBone = obj;
       }
+      if (!inst.rightForeArmBone && (n === 'mixamorigrightforearm' || n === 'lowerarmr' || n === 'rightforearm')) {
+        inst.rightForeArmBone = obj;
+      }
       if (!inst.leftArmBone && (n === 'mixamorigleftarm' || n === 'upperarml' || n === 'leftarm')) {
         inst.leftArmBone = obj;
       }
@@ -262,8 +274,9 @@ export function createGltfCharacter(params: {
     // Socket weapon & shield mounts onto real skeleton hand bones
     if (inst.rightHandBone) {
       if (isMixamo) {
-        inst.rightWeaponMount.rotation.set(Math.PI / 2 - 0.25, 0, 0);
-        inst.rightWeaponMount.position.set(0, 10, 4);
+        // Angle blade/axe/staff cleanly forward & upward out of the hand so it's always clearly visible!
+        inst.rightWeaponMount.rotation.set(-0.45, 0.3, 0.15);
+        inst.rightWeaponMount.position.set(0, 12, 8);
       }
       inst.rightHandBone.add(inst.rightWeaponMount);
     }
@@ -503,11 +516,20 @@ export function equipGltfWeapons(
     while (inst.rightWeaponMount.children.length > 0) {
       inst.rightWeaponMount.remove(inst.rightWeaponMount.children[0]);
     }
+    while (inst.swingPivot.children.length > 0) {
+      inst.swingPivot.remove(inst.swingPivot.children[0]);
+    }
     const wDef = ITEMS[weaponId];
     if (wDef) {
       const wMesh = buildWeaponMesh(wDef);
       wMesh.scale.setScalar(inst.boneAttachScale);
       inst.rightWeaponMount.add(wMesh);
+
+      // Dedicated clean-axis 3D weapon mesh for unmistakable full-arc swings, stabs & overhead slams!
+      const swingMesh = buildWeaponMesh(wDef);
+      swingMesh.scale.setScalar(1.38);
+      swingMesh.position.set(0, 0, 0.36);
+      inst.swingPivot.add(swingMesh);
     }
     inst.currentWeaponId = weaponId;
   }
@@ -606,26 +628,79 @@ export function updateGltfCharacter(inst: GltfCharacterInstance, a: RigAnimInput
 
   inst.mixer?.update(dt);
 
-  // Additive Upper-Body Weapon Swing / Spin / Spell Cast overlay for Mixamo Soldier.glb!
+  // Additive Full-Body Weapon Swing / Backhand / Thrust / Overhead Slam overlay for Mixamo Soldier.glb!
   if (inst.isMixamo && a.attackProgress > 0 && a.rollProgress <= 0) {
     const p = a.attackProgress;
+    const variant = a.attackVariant ?? 'slash';
+    const showSwingWeapon = a.attackStyle === 'melee' || a.attackStyle === 'spin';
+    inst.rightWeaponMount.visible = !showSwingWeapon;
+    inst.swingPivot.visible = showSwingWeapon;
+
+    // Subtle forward combat step-lunge during impact window so strikes feel weighty!
+    const lunge = Math.sin(Math.min(1, p * 1.15) * Math.PI) * (variant === 'thrust' ? 0.34 : 0.2);
+    inst.modelHolder.position.x = Math.sin(a.yaw) * lunge;
+    inst.modelHolder.position.z = Math.cos(a.yaw) * lunge;
+
     if (a.attackStyle === 'spin') {
       inst.modelHolder.rotation.y = a.yaw + p * Math.PI * 2;
-      if (inst.rightArmBone) inst.rightArmBone.rotation.z -= 1.1;
+      inst.swingPivot.position.set(0, 0.26, 0.15);
+      inst.swingPivot.rotation.set(0, p * Math.PI * 2, Math.PI / 2);
+      if (inst.rightArmBone) inst.rightArmBone.rotation.z -= 1.35;
+      if (inst.rightForeArmBone) inst.rightForeArmBone.rotation.y -= 0.7;
     } else if (a.attackStyle === 'cast') {
       const thrust = Math.sin(p * Math.PI);
-      if (inst.rightArmBone) inst.rightArmBone.rotation.x -= 1.2 * thrust;
-      if (inst.leftArmBone) inst.leftArmBone.rotation.x -= 1.2 * thrust;
-    } else {
-      const slash = p < 0.3 ? -(p / 0.3) * 1.3 : -1.3 + ((p - 0.3) / 0.7) * 2.4;
+      if (inst.rightArmBone) inst.rightArmBone.rotation.x -= 1.25 * thrust;
+      if (inst.leftArmBone) inst.leftArmBone.rotation.x -= 1.25 * thrust;
+      if (inst.spineBone) inst.spineBone.rotation.x += 0.22 * thrust;
+    } else if (variant === 'thrust') {
+      // Piercing Lunge Thrust: draw back to hip -> stab straight forward (+Z) into target!
+      const thrust = p < 0.24 ? -(p / 0.24) * 0.45 : p < 0.65 ? -0.45 + ((p - 0.24) / 0.41) * 1.45 : 1.0 * (1 - (p - 0.65) / 0.35);
+      inst.swingPivot.position.set(-0.22, 0.24, 0.15 + thrust * 0.85);
+      inst.swingPivot.rotation.set(0.05, 0, 0);
       if (inst.rightArmBone) {
-        inst.rightArmBone.rotation.x += slash * 0.9;
-        inst.rightArmBone.rotation.y += slash * 0.5;
+        inst.rightArmBone.rotation.x -= thrust * 0.95;
+        inst.rightArmBone.rotation.z -= 0.45;
+      }
+      if (inst.rightForeArmBone) inst.rightForeArmBone.rotation.x -= thrust * 0.55;
+      if (inst.spineBone) {
+        inst.spineBone.rotation.x += Math.max(0, thrust) * 0.26;
+        inst.spineBone.rotation.y += thrust * 0.32;
+      }
+    } else if (variant === 'slam') {
+      // Heavy Overhead Cleave / Crush: hoist blade/hammer high overhead -> smash straight down!
+      const slamT = p < 0.32 ? p / 0.32 : p < 0.68 ? 1 - ((p - 0.32) / 0.36) * 2.1 : -1.1 + ((p - 0.68) / 0.32) * 0.7;
+      inst.swingPivot.position.set(-0.12, 0.42 + Math.max(0, slamT) * 0.35, 0.2);
+      inst.swingPivot.rotation.set(-slamT * 1.35, 0, 0);
+      if (inst.rightArmBone) {
+        inst.rightArmBone.rotation.x -= slamT * 1.15;
+        inst.rightArmBone.rotation.z -= 0.35;
+      }
+      if (inst.rightForeArmBone) inst.rightForeArmBone.rotation.x -= slamT * 0.45;
+      if (inst.spineBone) inst.spineBone.rotation.x -= slamT * 0.25;
+    } else {
+      // Wide Forehand ('slash') or Reverse Backhand ('backhand') 160-degree horizontal weapon sweep!
+      const dir = variant === 'backhand' ? -1 : 1;
+      const sweepNorm = p < 0.22 ? -(p / 0.22) : p < 0.72 ? -1 + ((p - 0.22) / 0.5) * 2.15 : 1.15 * (1 - (p - 0.72) / 0.28);
+      inst.swingPivot.position.set(0, 0.28, 0.18);
+      inst.swingPivot.rotation.set(0.18 * dir, sweepNorm * 1.45 * dir, (Math.PI / 2 - 0.25) * dir);
+      if (inst.rightArmBone) {
+        inst.rightArmBone.rotation.x += sweepNorm * 1.15 * dir;
+        inst.rightArmBone.rotation.y += sweepNorm * 0.95 * dir;
+        inst.rightArmBone.rotation.z -= 0.65;
+      }
+      if (inst.rightForeArmBone) {
+        inst.rightForeArmBone.rotation.y += sweepNorm * 0.6 * dir;
       }
       if (inst.spineBone) {
-        inst.spineBone.rotation.y += slash * 0.35;
+        inst.spineBone.rotation.y += sweepNorm * 0.58 * dir;
+        inst.spineBone.rotation.x += Math.sin(p * Math.PI) * 0.22;
       }
     }
+  } else if (inst.isMixamo) {
+    inst.rightWeaponMount.visible = true;
+    inst.swingPivot.visible = false;
+    inst.modelHolder.position.x = 0;
+    inst.modelHolder.position.z = 0;
   }
 
   for (const m of inst.materials) {

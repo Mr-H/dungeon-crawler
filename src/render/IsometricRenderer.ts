@@ -806,7 +806,9 @@ export class IsometricRenderer {
       rollStyle: p.rollStyle,
       attackProgress,
       attackStyle: p.attackAnimStyle,
+      attackVariant: p.attackAnimVariant,
       hitFlash: p.hitFlash,
+      isProne: p.downed || p.dead,
     };
 
     if (this.heroGltf) {
@@ -844,23 +846,25 @@ export class IsometricRenderer {
       this.concRing.visible = false;
     }
 
-    // Sync Hireling (Rigged .glb Skinned Mesh)
+    // Sync Hireling (Rigged .glb Skinned Mesh — lies prone on floor when downed so player can revive with [E]!)
     if (engine.hireling && this.hirelingGltf && this.hirelingRig) {
       const h = engine.hireling;
-      this.hirelingGltf.root.visible = h.downedTimer <= 0;
+      const isDowned = h.downedTimer > 0;
+      this.hirelingGltf.root.visible = true;
       this.hirelingGltf.root.position.set(h.wx, 0, h.wz);
       const hAnim = {
         yaw: h.yaw,
         time: this.time + 1.3,
         dt,
-        isMoving: h.isMoving,
+        isMoving: h.isMoving && !isDowned,
         strideDist: h.strideDist,
         jumpY: 0,
         jumpVy: 0,
         rollProgress: 0,
-        attackProgress: h.attackCooldown > 0.8 ? (1.05 - h.attackCooldown) / 0.25 : 0,
+        attackProgress: !isDowned && h.attackCooldown > 0.8 ? (1.05 - h.attackCooldown) / 0.25 : 0,
         attackStyle: (h.defId === 'vanguard' ? 'melee' : 'cast') as 'melee' | 'cast',
         hitFlash: h.hitFlash,
+        isProne: isDowned,
       };
       if (this.hirelingGltf.ready) updateGltfCharacter(this.hirelingGltf, hAnim);
       else updateArticulatedRig(this.hirelingRig, hAnim);
@@ -1026,10 +1030,13 @@ export class IsometricRenderer {
         } else {
           vis = createMonsterMesh(e.def, e.isElite);
         }
+        vis.root.position.set(e.wx, 0, e.wz);
         this.scene.add(vis.root);
         this.enemyVisuals.set(e.id, vis);
       }
-      vis.root.position.set(e.wx, 0, e.wz);
+      const posAlpha = 1 - Math.exp(-20 * dt);
+      vis.root.position.x += (e.wx - vis.root.position.x) * posAlpha;
+      vis.root.position.z += (e.wz - vis.root.position.z) * posAlpha;
       const isProne = engine.hasCondition(e.conditions, 'Prone');
       if (vis.gltf && vis.gltf.ready) {
         updateGltfCharacter(vis.gltf, {

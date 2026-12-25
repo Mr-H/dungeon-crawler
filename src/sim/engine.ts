@@ -70,6 +70,7 @@ export interface FloatingTextEvent {
 export interface VfxEvent {
   id: number;
   kind: 'slash' | 'aoe' | 'cone' | 'ring' | 'hit' | 'heal' | 'blink' | 'levelup' | 'boss_nova' | 'step';
+  style?: 'slash' | 'backhand' | 'thrust' | 'slam';
   wx: number;
   wz: number;
   yaw?: number;
@@ -256,6 +257,8 @@ export interface PlayerState {
   attackAnimTimer: number;
   attackAnimDuration: number;
   attackAnimStyle: 'melee' | 'spin' | 'cast';
+  attackAnimVariant: 'slash' | 'backhand' | 'thrust' | 'slam';
+  comboStep: number;
   hitFlash: number;
   relentlessUsed: boolean;
   concentration: {
@@ -271,6 +274,8 @@ export interface PlayerState {
   isMoving: boolean;
   strideDist: number;
   lastStepCount: number;
+  downed: boolean;
+  reviveProgress: number;
   dead: boolean;
 }
 
@@ -415,6 +420,8 @@ export class GameEngine {
       attackAnimTimer: 0,
       attackAnimDuration: 0.32,
       attackAnimStyle: 'melee',
+      attackAnimVariant: 'slash',
+      comboStep: 0,
       hitFlash: 0,
       relentlessUsed: false,
       concentration: null,
@@ -434,6 +441,8 @@ export class GameEngine {
       isMoving: false,
       strideDist: 0,
       lastStepCount: 0,
+      downed: false,
+      reviveProgress: 0,
       dead: false,
     };
 
@@ -496,7 +505,6 @@ export class GameEngine {
   public skipTraining(): void {
     if (!this.training.active) return;
     this.training.active = false;
-    this.performLongRest();
     this.loadFloor(1);
   }
 
@@ -532,7 +540,7 @@ export class GameEngine {
         0.44,
         this.hireling.defId === 'vanguard' ? 1.15 : 0.85
       );
-      this.hireling.hp = this.hireling.maxHp;
+      if (this.hireling.hp <= 0) this.hireling.hp = Math.max(1, Math.round(this.hireling.maxHp * 0.25));
       this.hireling.downedTimer = 0;
     }
 
@@ -872,7 +880,7 @@ export class GameEngine {
 
   // === PLAYER ACTIONS ===
   public setMoveTarget(wx: number, wz: number): void {
-    if (this.player.dead || this.paused) return;
+    if (this.player.dead || this.player.downed || this.paused) return;
     this.player.moveTarget = { x: wx, z: wz };
     this.player.pendingAttack = null;
   }
@@ -883,7 +891,7 @@ export class GameEngine {
   }
 
   public triggerJump(dirX?: number, dirZ?: number): void {
-    if (this.player.dead || this.paused || !this.player.body.grounded || this.player.dashTimer > 0) return;
+    if (this.player.dead || this.player.downed || this.paused || !this.player.body.grounded || this.player.dashTimer > 0) return;
     const enc = this.getEncumbrance();
     const jumpScale = enc.status === 'heavy' ? 0.65 : enc.status === 'encumbered' ? 0.85 : 1.0;
     const b = this.player.body;
@@ -918,7 +926,7 @@ export class GameEngine {
   }
 
   public triggerDash(targetWx: number, targetWz: number): void {
-    if (this.player.dead || this.paused || this.player.dashCooldown > 0 || !this.player.body.grounded) return;
+    if (this.player.dead || this.player.downed || this.paused || this.player.dashCooldown > 0 || !this.player.body.grounded) return;
     const enc = this.getEncumbrance();
     if (enc.status === 'heavy') {
       this.player.dashCooldown = 0.7;
@@ -992,7 +1000,7 @@ export class GameEngine {
   }
 
   public drinkPotion(): void {
-    if (this.player.dead || this.paused) return;
+    if (this.player.dead || this.player.downed || this.paused) return;
     if (this.player.potions <= 0) {
       this.emitFloat(this.player.wx, 2.2, this.player.wz, 'No Potions!', '#ff7777', false, true);
       return;
@@ -1006,7 +1014,7 @@ export class GameEngine {
   }
 
   public useSkill(slotIndex: number, targetWx: number, targetWz: number): boolean {
-    if (this.player.dead || this.paused) return false;
+    if (this.player.dead || this.player.downed || this.paused) return false;
     const skillId = this.player.skillBar[slotIndex];
     if (!skillId) return false;
     const skill = SKILLS[skillId];
@@ -1084,6 +1092,21 @@ export class GameEngine {
         : skill.isWeaponAttack
           ? 'melee'
           : 'cast';
+    if (skill.isWeaponAttack && skill.id !== 'whirlwind_cleave') {
+      const step = this.player.comboStep % 2;
+      this.player.comboStep++;
+      if (weapon.damageType === 'piercing') {
+        this.player.attackAnimVariant = step === 0 ? 'thrust' : 'slash';
+      } else if (weapon.damageType === 'bludgeoning') {
+        this.player.attackAnimVariant = step === 0 ? 'slam' : 'slash';
+      } else if (weapon.isHeavy) {
+        this.player.attackAnimVariant = step === 0 ? 'slash' : 'slam';
+      } else {
+        this.player.attackAnimVariant = step === 0 ? 'slash' : 'backhand';
+      }
+    } else {
+      this.player.attackAnimVariant = 'slash';
+    }
     const enc = this.getEncumbrance();
     const encAttackMult = enc.status === 'heavy' ? 1.65 : enc.status === 'encumbered' ? 1.3 : 1.0;
 
@@ -1155,13 +1178,24 @@ export class GameEngine {
       soundFX.playSwing();
       this.spawnVfx({
         kind: 'slash',
+        style: this.player.attackAnimVariant,
         wx: this.player.wx,
         wz: this.player.wz,
         yaw: this.player.yaw,
         radius: range,
         color: weapon.colorHex ?? skill.vfxColor,
-        duration: 0.22,
+        duration: this.player.attackAnimVariant === 'slam' ? 0.3 : 0.24,
       });
+      if (this.player.attackAnimVariant === 'slam') {
+        this.spawnVfx({
+          kind: 'step',
+          wx: this.player.wx + dirX * (range * 0.7),
+          wz: this.player.wz + dirZ * (range * 0.7),
+          radius: 1.35,
+          color: '#c9b89c',
+          duration: 0.36,
+        });
+      }
 
       // Break nearby urns & knock physics blocks right in front of the blade!
       this.smashNearbyUrns(this.player.wx + dirX * 1.4, this.player.wz + dirZ * 1.4, 2.0);
@@ -1831,26 +1865,68 @@ export class GameEngine {
     this.onStateDirty?.();
   }
 
-  public equipItem(uid: string): string | null {
-    const idx = this.player.inventory.findIndex((i) => i.uid === uid);
-    if (idx === -1) return 'Item not found';
-    const item = this.player.inventory[idx];
-    const def = ITEMS[item.defId];
-    if (!def || def.slot === 'consumable') return 'Cannot equip consumable';
+  /** Returns null if hero can equip this item right now, or a short reason string if not. */
+  public canEquipItem(defId: string): string | null {
+    const def = ITEMS[defId];
+    if (!def) return 'Unknown item';
+    if (def.slot === 'consumable') return 'Consumable ([Q])';
 
+    const cls = this.player.classId;
+    const stats = this.getEffectiveStats();
     const eq = this.player.equipment;
 
-    // Enforce SRD 5.2 3-item Attunement cap!
+    // 1. SRD 5.2 Class & Strength Proficiencies
+    if (def.slot === 'armor') {
+      if (def.id === 'plate_p1') {
+        if (cls !== 'fighter' && cls !== 'cleric') return 'Requires Fighter or Cleric';
+        if (stats.STR < 15) return 'Requires STR 15';
+      } else if (def.id === 'chain_mail') {
+        if (cls !== 'fighter' && cls !== 'cleric') return 'Requires Fighter or Cleric';
+        if (stats.STR < 13) return 'Requires STR 13';
+      } else if (def.id === 'scale_mail') {
+        if (cls !== 'fighter' && cls !== 'cleric') return 'Requires Fighter or Cleric';
+      } else if (def.id === 'leather_armor') {
+        if (cls === 'wizard') return 'Not Proficient (Wizard)';
+      } else if (def.id === 'robe_archmagi') {
+        if (cls !== 'wizard' && cls !== 'cleric') return 'Requires Spellcaster';
+      }
+    } else if (def.slot === 'offhand') {
+      if (cls !== 'fighter' && cls !== 'cleric') return 'Requires Shield Proficiency';
+      if (ITEMS[eq.weapon.defId]?.isTwoHanded) return '2H Weapon Equipped';
+    } else if (def.slot === 'weapon') {
+      if (def.isHeavy && cls !== 'fighter') return 'Requires Fighter (Heavy)';
+      if (def.id === 'staff_of_power' && cls !== 'wizard' && cls !== 'cleric') return 'Requires Spellcaster';
+    }
+
+    // 2. SRD 5.2 3-item Attunement Cap
     if (def.requiresAttunement) {
       let replacingAttuned = false;
       if (def.slot === 'weapon' && ITEMS[eq.weapon.defId]?.requiresAttunement) replacingAttuned = true;
       if (def.slot === 'armor' && ITEMS[eq.armor.defId]?.requiresAttunement) replacingAttuned = true;
       if (def.slot === 'offhand' && eq.offhand && ITEMS[eq.offhand.defId]?.requiresAttunement) replacingAttuned = true;
+      if (def.slot === 'trinket' && eq.trinkets.every((t) => t !== null) && eq.trinkets[0] && ITEMS[eq.trinkets[0].defId]?.requiresAttunement) {
+        replacingAttuned = true;
+      }
       if (!replacingAttuned && this.getAttunedCount() >= 3) {
-        this.log('Cannot attune more than 3 magic items (SRD 5.2 Attunement limit). Unequip a trinket first.', 'danger');
-        return 'Max 3 Attuned items (SRD 5.2)';
+        return 'Attunement Full (3/3)';
       }
     }
+
+    return null;
+  }
+
+  public equipItem(uid: string): string | null {
+    const idx = this.player.inventory.findIndex((i) => i.uid === uid);
+    if (idx === -1) return 'Item not found';
+    const item = this.player.inventory[idx];
+    const def = ITEMS[item.defId];
+    const blockReason = this.canEquipItem(item.defId);
+    if (blockReason) {
+      this.log(`Cannot equip ${def?.name ?? 'item'}: ${blockReason}.`, 'danger');
+      return blockReason;
+    }
+
+    const eq = this.player.equipment;
 
     this.player.inventory.splice(idx, 1);
 
@@ -1899,7 +1975,29 @@ export class GameEngine {
   }
 
   public interactNearby(): void {
-    if (this.player.dead || this.paused) return;
+    if (this.player.dead || this.player.downed || this.paused) return;
+
+    // 0. Highest Priority: Revive a downed companion!
+    if (this.hireling && this.hireling.downedTimer > 0) {
+      const hDist = Math.hypot(this.hireling.wx - this.player.wx, this.hireling.wz - this.player.wz);
+      if (hDist <= 3.6) {
+        this.hireling.downedTimer = 0;
+        this.hireling.hp = Math.max(1, Math.round(this.hireling.maxHp * 0.5));
+        this.spawnVfx({
+          kind: 'heal',
+          wx: this.hireling.wx,
+          wz: this.hireling.wz,
+          radius: 1.8,
+          color: '#66ffaa',
+          duration: 0.7,
+        });
+        this.emitFloat(this.hireling.wx, 2.3, this.hireling.wz, `${this.hireling.name} REVIVED!`, '#66ffaa', true);
+        this.log(`You revived ${this.hireling.name} (${this.hireling.hp}/${this.hireling.maxHp} HP)!`, 'heal');
+        soundFX.playSpell('heal');
+        this.onStateDirty?.();
+        return;
+      }
+    }
 
     // 1. Prioritize unlocked Descent Portal if standing near it!
     for (const p of this.floor.props) {
@@ -2031,7 +2129,6 @@ export class GameEngine {
       this.emitFloat(px, 2.2, pz, 'Slay Floor Guardian First!', '#ff7755', false, true);
       return false;
     }
-    this.performLongRest();
     soundFX.playLevelUp();
     this.loadFloor(this.floor.floorNumber + 1);
     return true;
@@ -2184,7 +2281,7 @@ export class GameEngine {
     if (def.slot === 'consumable') {
       this.player.potions++;
     } else {
-      this.player.inventory.push({ uid: `item_${this.itemUid++}`, defId });
+      this.player.inventory.push({ uid: `item_${Date.now()}_${this.itemUid++}`, defId });
     }
     this.log(`Purchased ${def.name} for ${def.valueGold}g.`, 'loot');
     soundFX.playLoot(def.rarity !== 'common');
@@ -2193,17 +2290,20 @@ export class GameEngine {
     return null;
   }
 
-  public sellInventoryItem(uid: string): void {
+  public sellInventoryItem(uid: string): { name: string; refund: number } | null {
     const idx = this.player.inventory.findIndex((i) => i.uid === uid);
-    if (idx === -1) return;
+    if (idx === -1) return null;
     const inst = this.player.inventory[idx];
     const def = ITEMS[inst.defId];
     const refund = Math.max(5, Math.floor((def?.valueGold ?? 10) * 0.5));
+    const name = def?.name ?? 'item';
     this.player.inventory.splice(idx, 1);
     this.player.gold += refund;
-    this.log(`Sold ${def?.name ?? 'item'} for ${refund}g.`, 'loot');
+    this.log(`Sold ${name} for +${refund}g.`, 'loot');
+    soundFX.playLoot(false);
     this.saveGame();
     this.onStateDirty?.();
+    return { name, refund };
   }
 
   public swapHireling(hirelingId: HirelingId): void {
@@ -2295,9 +2395,13 @@ export class GameEngine {
         body: createPhysicsBody(0, 0, 0.45, 1.2),
         attackAnimDuration: 0.3,
         attackAnimStyle: 'melee',
+        attackAnimVariant: 'slash',
+        comboStep: 0,
         isMoving: false,
         strideDist: 0,
         lastStepCount: 0,
+        downed: false,
+        reviveProgress: 0,
         dead: false,
       };
     this.training = data.training ?? {
@@ -2423,8 +2527,53 @@ export class GameEngine {
 
     if (this.player.hp <= 0) {
       this.player.hp = 0;
-      this.player.dead = true;
-      this.log(`${this.player.name} was slain by ${attackerName}!`, 'danger');
+      // If you have a standing companion, you drop DOWNED and they rush to revive you!
+      // If solo or your companion is already downed, you are DEAD.
+      if (this.hireling && this.hireling.downedTimer <= 0) {
+        this.player.downed = true;
+        this.player.reviveProgress = 0;
+        this.player.moveTarget = null;
+        this.player.pendingAttack = null;
+        this.player.concentration = null;
+        this.emitFloat(this.player.wx, 2.5, this.player.wz, `DOWNED! ${this.hireling.name} Rushing!`, '#ffaa33', true);
+        this.log(`${this.player.name} is DOWNED by ${attackerName}! ${this.hireling.name} is rushing to revive you!`, 'danger');
+      } else {
+        this.player.dead = true;
+        this.player.downed = false;
+        this.log(
+          this.hireling
+            ? `Both ${this.player.name} and ${this.hireling.name} have fallen! You are dead.`
+            : `${this.player.name} was slain by ${attackerName}!`,
+          'danger'
+        );
+      }
+      this.onStateDirty?.();
+    }
+  }
+
+  private damageHireling(amount: number, attackerName: string): void {
+    const h = this.hireling;
+    if (!h || h.downedTimer > 0) return;
+    h.hp = Math.max(0, h.hp - amount);
+    h.hitFlash = 0.2;
+    this.emitFloat(h.wx, 2.1, h.wz, `-${amount}`, '#ff6666', false, true);
+    soundFX.playHit(false);
+    if (h.hp <= 0) {
+      h.hp = 0;
+      h.downedTimer = 1; // Stays downed until revived by player with [E] or Town Long Rest!
+      h.isMoving = false;
+      h.body.vx = 0;
+      h.body.vz = 0;
+      if (this.player.downed) {
+        // Both hero and companion are down -> Game Over!
+        this.player.dead = true;
+        this.player.downed = false;
+        this.emitFloat(h.wx, 2.5, h.wz, 'BOTH FALLEN!', '#ff4444', true);
+        this.log(`${h.name} fell to ${attackerName} while you were downed — BOTH are down! You are dead.`, 'danger');
+      } else {
+        this.emitFloat(h.wx, 2.4, h.wz, `${h.name} DOWNED! [E] Revive`, '#ff8844', true);
+        this.log(`${h.name} was knocked DOWN by ${attackerName}! Run over and press [E] to revive them!`, 'danger');
+      }
       this.onStateDirty?.();
     }
   }
@@ -2456,7 +2605,11 @@ export class GameEngine {
 
     if (this.player.dead) return;
 
-    this.updatePlayer(dt, wasdX, wasdZ);
+    if (!this.player.downed) {
+      this.updatePlayer(dt, wasdX, wasdZ);
+    } else {
+      this.player.isMoving = false;
+    }
     if (this.blocks.length > 0) {
       // Physical weapon blade sweep vs. blocks during any melee swing!
       if (this.player.attackAnimTimer > 0 && this.player.attackAnimStyle !== 'cast') {
@@ -2466,7 +2619,9 @@ export class GameEngine {
           soundFX.playFootstep();
         }
       }
-      if (stepPhysicsBlocks(this.blocks, this.player.body, this.floor, dt)) {
+      const extraBlockBodies =
+        this.hireling && this.hireling.downedTimer <= 0 ? [this.hireling.body] : [];
+      if (stepPhysicsBlocks(this.blocks, this.player.body, this.floor, dt, extraBlockBodies)) {
         soundFX.playFootstep();
       }
     }
@@ -2715,17 +2870,71 @@ export class GameEngine {
     const def = HIRELINGS[h.defId];
     if (h.hitFlash > 0) h.hitFlash = Math.max(0, h.hitFlash - dt);
 
+    // Downed companion stays unconscious on the floor until revived by hero with [E]!
     if (h.downedTimer > 0) {
-      h.downedTimer = Math.max(0, h.downedTimer - dt);
-      if (h.downedTimer <= 0) {
-        h.hp = Math.round(h.maxHp * 0.6);
-        this.emitFloat(h.wx, 2.0, h.wz, `${h.name} Rallies!`, '#88ffaa', false, true);
-      }
+      h.isMoving = false;
       return;
     }
 
     if (h.attackCooldown > 0) h.attackCooldown = Math.max(0, h.attackCooldown - dt);
     if (h.supportCooldown > 0) h.supportCooldown = Math.max(0, h.supportCooldown - dt);
+
+    // RESCUE MODE: If the hero is downed, buddy drops everything and sprints to revive them!
+    if (this.player.downed) {
+      const dx = this.player.wx - h.wx;
+      const dz = this.player.wz - h.wz;
+      const d = Math.hypot(dx, dz) || 0.01;
+      h.yaw = Math.atan2(dx, dz);
+      let rvx = 0;
+      let rvz = 0;
+      if (d > 2.2) {
+        rvx = (dx / d) * 6.0;
+        rvz = (dz / d) * 6.0;
+      } else {
+        const prevProg = this.player.reviveProgress;
+        this.player.reviveProgress += dt;
+        if (Math.floor(prevProg / 0.7) !== Math.floor(this.player.reviveProgress / 0.7)) {
+          this.spawnVfx({
+            kind: 'heal',
+            wx: this.player.wx,
+            wz: this.player.wz,
+            radius: 1.6,
+            color: '#ffd740',
+            duration: 0.55,
+          });
+          soundFX.playSpell('heal');
+        }
+        if (this.player.reviveProgress >= 2.2) {
+          this.player.downed = false;
+          this.player.reviveProgress = 0;
+          this.player.hp = Math.max(1, Math.round(this.player.maxHp * 0.4));
+          this.player.invulnTimer = 1.8;
+          this.spawnVfx({
+            kind: 'levelup',
+            wx: this.player.wx,
+            wz: this.player.wz,
+            radius: 2.6,
+            color: '#66ffaa',
+            duration: 0.9,
+          });
+          this.emitFloat(this.player.wx, 2.6, this.player.wz, `REVIVED BY ${h.name.toUpperCase()}!`, '#66ffaa', true);
+          this.log(`${h.name} revived you with ${this.player.hp}/${this.player.maxHp} HP!`, 'heal');
+          soundFX.playLevelUp();
+          this.onStateDirty?.();
+        }
+      }
+      const rStep = stepPhysicsBody(h.body, this.floor, dt, {
+        desiredVx: rvx,
+        desiredVz: rvz,
+        groundAccel: 36,
+        groundFriction: 11,
+      });
+      h.wx = h.body.x;
+      h.wz = h.body.z;
+      h.isMoving = rStep.movedDist > 0.003;
+      h.strideDist += rStep.movedDist;
+      return;
+    }
 
     // Acolyte heals player when below 55% HP
     if (def.supportSpellId === 'cure_wounds' && h.supportCooldown <= 0 && this.player.hp < this.player.maxHp * 0.55) {
@@ -2903,6 +3112,43 @@ export class GameEngine {
       }
     }
 
+    // 5. Companion vs Solid Props (Chests, Braziers), Instructor, Enemies & Urns
+    if (this.hireling && this.hireling.downedTimer <= 0) {
+      const h = this.hireling;
+      for (const prop of this.floor.props) {
+        const body = this.propBodies.get(prop.id);
+        if (!body) continue;
+        const res = resolveCharacterCollision(h.body, body, this.floor, 1.0);
+        if (!res.collided) continue;
+        h.wx = h.body.x;
+        h.wz = h.body.z;
+        if (prop.kind === 'chest') {
+          body.vx *= 0.45;
+          body.vz *= 0.45;
+          prop.wx = body.x;
+          prop.wz = body.z;
+        }
+      }
+      if (this.instructorBody) {
+        const res = resolveCharacterCollision(h.body, this.instructorBody, this.floor, 1.0);
+        if (res.collided) {
+          h.wx = h.body.x;
+          h.wz = h.body.z;
+        }
+      }
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        resolveBodySeparation(h.body, e.body, this.floor, 0.45);
+        h.wx = h.body.x;
+        h.wz = h.body.z;
+        e.wx = e.body.x;
+        e.wz = e.body.z;
+      }
+      if (h.isMoving) {
+        this.smashNearbyUrns(h.wx, h.wz, 0.82);
+      }
+    }
+
     // 3. Hero vs All Living Enemies & Training Dummies
     for (const e of this.enemies) {
       if (e.dead) continue;
@@ -2939,30 +3185,59 @@ export class GameEngine {
         if (e.conditions[i].remaining <= 0) e.conditions.splice(i, 1);
       }
 
-      // Step enemy PhysicsBody for knockback momentum (works on light dummies & monsters too!)
-      if (Math.hypot(e.body.vx, e.body.vz) > 0.35) {
-        const res = stepPhysicsBody(e.body, this.floor, dt, {
-          desiredVx: 0,
-          desiredVz: 0,
-          groundFriction: e.def.isStationary ? 9.5 : 7.5,
-        });
-        e.wx = e.body.x;
-        e.wz = e.body.z;
-        e.strideDist += res.movedDist;
+      // Stationary Training Dummies never chase or attack back, only decay knockback momentum
+      if (e.def.isStationary) {
+        if (Math.hypot(e.body.vx, e.body.vz) > 0.05) {
+          stepPhysicsBody(e.body, this.floor, dt, {
+            desiredVx: 0,
+            desiredVz: 0,
+            groundFriction: 9.5,
+          });
+          e.wx = e.body.x;
+          e.wz = e.body.z;
+        }
         continue;
       }
 
-      // Stationary Training Dummies never chase or attack back
-      if (e.def.isStationary) continue;
-
-      const dx = p.wx - e.wx;
-      const dz = p.wz - e.wz;
+      // Pick active target: if hero is downed, enemies attack the standing buddy!
+      // Otherwise, if a standing buddy is noticeably closer (e.g. tanking in front), enemies can engage them too.
+      const h = this.hireling;
+      const buddyUp = h !== null && h.downedTimer <= 0;
+      const distPlayer = Math.hypot(p.wx - e.wx, p.wz - e.wz) || 0.01;
+      const distBuddy = buddyUp ? Math.hypot(h.wx - e.wx, h.wz - e.wz) || 0.01 : Infinity;
+      const targetBuddy = buddyUp && (p.downed || distBuddy + 1.2 < distPlayer);
+      const tx = targetBuddy ? h!.wx : p.wx;
+      const tz = targetBuddy ? h!.wz : p.wz;
+      const dx = tx - e.wx;
+      const dz = tz - e.wz;
       const dist = Math.hypot(dx, dz) || 0.01;
 
       if (!e.aggro && dist < 11.5) e.aggro = true;
-      if (!e.aggro) continue;
+      if (!e.aggro) {
+        if (Math.hypot(e.body.vx, e.body.vz) > 0.05) {
+          stepPhysicsBody(e.body, this.floor, dt, {
+            desiredVx: 0,
+            desiredVz: 0,
+            groundFriction: 8.5,
+          });
+          e.wx = e.body.x;
+          e.wz = e.body.z;
+        }
+        continue;
+      }
 
-      if (this.hasCondition(e.conditions, 'Prone')) continue;
+      if (this.hasCondition(e.conditions, 'Prone')) {
+        if (Math.hypot(e.body.vx, e.body.vz) > 0.05) {
+          stepPhysicsBody(e.body, this.floor, dt, {
+            desiredVx: 0,
+            desiredVz: 0,
+            groundFriction: 8.5,
+          });
+          e.wx = e.body.x;
+          e.wz = e.body.z;
+        }
+        continue;
+      }
 
       // Boss special attacks (Lord Malakor!)
       if (e.def.isBoss) {
@@ -3022,29 +3297,49 @@ export class GameEngine {
         }
       }
 
-      // Frightened monsters flee from hero!
+      // Frightened monsters flee smoothly from hero!
       if (this.hasCondition(e.conditions, 'Frightened')) {
         const spd = e.def.speed * 0.85;
-        const nx = e.wx - (dx / dist) * spd * dt;
-        const nz = e.wz - (dz / dist) * spd * dt;
-        if (isPointWalkable(this.floor, nx, e.wz, e.def.size * 0.7)) e.wx = nx;
-        if (isPointWalkable(this.floor, e.wx, nz, e.def.size * 0.7)) e.wz = nz;
+        const res = stepPhysicsBody(e.body, this.floor, dt, {
+          desiredVx: -(dx / dist) * spd,
+          desiredVz: -(dz / dist) * spd,
+          groundAccel: 22,
+          groundFriction: 9,
+        });
+        e.wx = e.body.x;
+        e.wz = e.body.z;
+        e.isMoving = res.movedDist > 0.004;
+        e.strideDist += res.movedDist;
         e.yaw = Math.atan2(-dx, -dz);
         continue;
       }
 
       e.yaw = Math.atan2(dx, dz);
 
-      // Telegraphed attack wind-up
+      // Telegraphed attack wind-up (smoothly decelerate to a stop while swinging)
       if (e.windupTimer > 0) {
+        stepPhysicsBody(e.body, this.floor, dt, {
+          desiredVx: 0,
+          desiredVz: 0,
+          groundFriction: 12,
+        });
+        e.wx = e.body.x;
+        e.wz = e.body.z;
         e.windupTimer -= dt;
         if (e.windupTimer <= 0) {
-          this.resolveEnemyAttack(e, dx, dz, dist);
+          this.resolveEnemyAttack(e, dx, dz, dist, targetBuddy);
         }
         continue;
       }
 
       if (dist <= e.def.attackRange) {
+        stepPhysicsBody(e.body, this.floor, dt, {
+          desiredVx: 0,
+          desiredVz: 0,
+          groundFriction: 12,
+        });
+        e.wx = e.body.x;
+        e.wz = e.body.z;
         if (e.attackCooldown <= 0) {
           e.windupMax = e.def.isBoss ? 0.45 : 0.3;
           e.windupTimer = e.windupMax;
@@ -3057,12 +3352,12 @@ export class GameEngine {
         const res = stepPhysicsBody(e.body, this.floor, dt, {
           desiredVx: (dx / dist) * spd,
           desiredVz: (dz / dist) * spd,
-          groundAccel: 32,
-          groundFriction: 10,
+          groundAccel: 22,
+          groundFriction: 9,
         });
         e.wx = e.body.x;
         e.wz = e.body.z;
-        e.isMoving = res.movedDist > 0.002;
+        e.isMoving = res.movedDist > 0.004;
         e.strideDist += res.movedDist;
       }
     }
@@ -3083,7 +3378,13 @@ export class GameEngine {
     }
   }
 
-  private resolveEnemyAttack(e: EnemyEntity, dx: number, dz: number, dist: number): void {
+  private resolveEnemyAttack(
+    e: EnemyEntity,
+    dx: number,
+    dz: number,
+    dist: number,
+    targetBuddy = false
+  ): void {
     if (e.def.isRanged) {
       this.projectiles.push({
         id: this.nextId++,
@@ -3105,10 +3406,12 @@ export class GameEngine {
       return;
     }
 
-    if (dist > e.def.attackRange + 0.85) return; // Player dodged out of reach!
+    if (dist > e.def.attackRange + 0.85) return; // Target dodged out of reach!
 
     const hasDisadv =
       this.hasCondition(e.conditions, 'Sapped') || this.hasCondition(e.conditions, 'Poisoned');
+    const h = this.hireling;
+    const hitBuddy = targetBuddy && h !== null && h.downedTimer <= 0;
     const outcome = resolveAttackRoll({
       attackerName: e.name,
       attackName: 'Attack',
@@ -3118,8 +3421,8 @@ export class GameEngine {
       damageType: e.def.damageType,
       advantageState: hasDisadv ? 'disadvantage' : 'normal',
       target: {
-        name: this.player.name,
-        ac: this.getPlayerAC(),
+        name: hitBuddy ? h!.name : this.player.name,
+        ac: hitBuddy ? h!.ac : this.getPlayerAC(),
       },
     });
 
@@ -3129,7 +3432,11 @@ export class GameEngine {
 
     if (outcome.hit) {
       this.log(outcome.logText, 'danger');
-      this.damagePlayer(outcome.totalDamage, outcome.damageType, e.name);
+      if (hitBuddy) {
+        this.damageHireling(outcome.totalDamage, e.name);
+      } else {
+        this.damagePlayer(outcome.totalDamage, outcome.damageType, e.name);
+      }
       if (e.eliteAffix === 'Vampiric') {
         e.hp = Math.min(e.maxHp, e.hp + Math.ceil(outcome.totalDamage * 0.5));
       }

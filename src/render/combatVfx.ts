@@ -184,25 +184,113 @@ export function buildVfxVisual(v: VfxEvent): THREE.Group {
 
   if (v.kind === 'slash') {
     const r = v.radius ?? 2.4;
-    // Curved 3D crescent ribbon at weapon height
-    const arcGeo = new THREE.RingGeometry(r * 0.42, r * 1.06, 24, 1, -1.05, 2.1);
+    const style = v.style ?? 'slash';
+
+    if (style === 'thrust') {
+      // Piercing needle thrust streak + crossed steel glint shooting straight forward (+Z)
+      const spear = new THREE.Mesh(
+        new THREE.ConeGeometry(0.14, r * 1.12, 6),
+        new THREE.MeshBasicMaterial({
+          color: '#ffffff',
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      spear.rotation.x = Math.PI / 2;
+      spear.position.set(0, 1.15, r * 0.55);
+
+      const aura = new THREE.Mesh(
+        new THREE.ConeGeometry(0.32, r * 1.05, 8),
+        new THREE.MeshBasicMaterial({
+          color: v.color,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      aura.rotation.x = Math.PI / 2;
+      aura.position.set(0, 1.15, r * 0.48);
+
+      const glint = new THREE.Mesh(
+        new THREE.RingGeometry(0.08, 0.45, 4),
+        new THREE.MeshBasicMaterial({
+          color: '#ffffff',
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      glint.position.set(0, 1.15, r * 0.95);
+      const flash = new THREE.PointLight(v.color, 9, 5.5, 1.6);
+      flash.position.set(0, 1.2, r * 0.6);
+      g.add(spear, aura, glint, flash);
+      return g;
+    }
+
+    if (style === 'slam') {
+      // Vertical overhead smash arc + ground impact shockwave ring!
+      const vertArcGeo = new THREE.RingGeometry(r * 0.48, r * 1.05, 22, 1, -0.3, 1.95);
+      const vertArc = new THREE.Mesh(
+        vertArcGeo,
+        new THREE.MeshBasicMaterial({
+          map: getSlashArcTexture(),
+          color: v.color,
+          transparent: true,
+          opacity: 0.92,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      vertArc.rotation.y = Math.PI / 2;
+      vertArc.position.set(0, 1.05, 0.25);
+
+      const groundRingGeo = new THREE.RingGeometry(0.25, r * 0.65, 24);
+      groundRingGeo.rotateX(-Math.PI / 2);
+      const groundRing = new THREE.Mesh(
+        groundRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: '#ffe0a3',
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      groundRing.position.set(0, 0.1, r * 0.7);
+      groundRing.name = 'slamRing';
+
+      const flash = new THREE.PointLight('#ffbb66', 12, 6.5, 1.6);
+      flash.position.set(0, 0.8, r * 0.7);
+      g.add(vertArc, groundRing, flash);
+      return g;
+    }
+
+    // Layered Steel-Edge Forehand ('slash') / Backhand ('backhand') Crescent + Spark Streaks + Dynamic Light
+    const tilt = style === 'backhand' ? -0.28 : 0.28;
+    const arcGeo = new THREE.RingGeometry(r * 0.36, r * 1.08, 26, 1, -1.15, 2.3);
     arcGeo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
       map: getSlashArcTexture(),
       color: v.color,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.92,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const ribbon = new THREE.Mesh(arcGeo, mat);
-    ribbon.position.y = 1.15;
-    ribbon.rotation.z = 0.22; // dynamic diagonal slash tilt!
-    ribbon.name = 'ribbon';
+    ribbon.position.y = 1.16;
+    ribbon.rotation.z = tilt;
 
-    // Bright thin inner razor edge
-    const edgeGeo = new THREE.RingGeometry(r * 0.94, r * 1.04, 24, 1, -1.05, 2.1);
+    // Razor-bright metallic outer steel glint edge
+    const edgeGeo = new THREE.RingGeometry(r * 0.92, r * 1.09, 26, 1, -1.15, 2.3);
     edgeGeo.rotateX(-Math.PI / 2);
     const edge = new THREE.Mesh(
       edgeGeo,
@@ -210,16 +298,36 @@ export function buildVfxVisual(v: VfxEvent): THREE.Group {
         map: getSlashArcTexture(),
         color: '#ffffff',
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.98,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    edge.position.y = 1.16;
-    edge.rotation.z = 0.22;
-    edge.name = 'edge';
-    g.add(ribbon, edge);
+    edge.position.y = 1.18;
+    edge.rotation.z = tilt;
+
+    // 3 metallic spark streaks flying off the blade rim
+    for (let s = 0; s < 3; s++) {
+      const ang = -0.6 + s * 0.65;
+      const spark = new THREE.Mesh(
+        new THREE.BoxGeometry(0.05, 0.04, 0.42),
+        new THREE.MeshBasicMaterial({
+          color: '#fff0c2',
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      spark.position.set(Math.cos(ang) * r * 1.05, 1.18 + (s - 1) * 0.14, Math.sin(ang) * r * 1.05);
+      spark.rotation.y = -ang;
+      g.add(spark);
+    }
+
+    const flash = new THREE.PointLight(v.color, 9, 5.5, 1.6);
+    flash.position.set(r * 0.55, 1.25, 0);
+    g.add(ribbon, edge, flash);
     return g;
   }
 
@@ -354,10 +462,22 @@ export function updateVfxVisual(g: THREE.Group, v: VfxEvent): void {
   g.position.set(v.wx, v.kind === 'step' ? t * 0.16 : v.kind === 'levelup' ? t * 1.2 : 0, v.wz);
 
   if (v.kind === 'slash') {
-    // Sweeping arc rotation from right-to-left across the swing!
-    const sweep = -0.65 + t * 1.45;
-    g.rotation.y = (v.yaw ?? 0) - Math.PI / 2 + sweep;
-    g.scale.setScalar(0.82 + t * 0.28);
+    const style = v.style ?? 'slash';
+    if (style === 'thrust') {
+      g.rotation.y = v.yaw ?? 0;
+      const extend = 0.45 + Math.min(1, t * 2.4) * 0.72;
+      g.scale.set(1, 1, extend);
+    } else if (style === 'slam') {
+      g.rotation.y = v.yaw ?? 0;
+      const ring = g.getObjectByName('slamRing');
+      if (ring) ring.scale.setScalar(0.35 + t * 1.25);
+      g.scale.setScalar(0.9 + t * 0.18);
+    } else {
+      // Forehand sweeps right-to-left; Backhand whips left-to-right!
+      const sweep = style === 'backhand' ? 0.75 - t * 1.55 : -0.75 + t * 1.55;
+      g.rotation.y = (v.yaw ?? 0) - Math.PI / 2 + sweep;
+      g.scale.setScalar(0.84 + t * 0.26);
+    }
   } else if (v.kind === 'cone') {
     g.rotation.y = (v.yaw ?? 0) - Math.PI / 2;
     g.scale.setScalar(0.35 + Math.min(1, t * 2.2) * 0.72);

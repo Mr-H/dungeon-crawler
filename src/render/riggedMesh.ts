@@ -48,6 +48,7 @@ export interface RigAnimInput {
   rollStyle?: 'forward' | 'back' | 'left' | 'right';
   attackProgress: number; // 0 = idle, 0..1 = swing/cast animation
   attackStyle: 'melee' | 'spin' | 'cast';
+  attackVariant?: 'slash' | 'backhand' | 'thrust' | 'slam';
   hitFlash: number;
   isProne?: boolean;
 }

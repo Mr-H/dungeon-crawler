@@ -85,6 +85,7 @@ export class GameHUD {
     this.activeModal = 'none';
     this.modalRoot.innerHTML = '';
     this.engine.paused = false;
+    this.updateHud();
   }
 
   public spawnFloatingText(ev: FloatingTextEvent): void {
@@ -264,20 +265,22 @@ export class GameHUD {
     });
   }
 
-  public renderTownModal(msg = ''): void {
+  public renderTownModal(msg = '', isError = false): void {
     this.activeModal = 'town';
     this.engine.paused = true;
     const p = this.engine.player;
+    this.updateHud();
 
     const enc = this.engine.getEncumbrance();
     const shopHtml = TOWN_SHOP_IDS.map((id) => {
       const def = ITEMS[id];
       const canAfford = p.gold >= def.valueGold;
       const wt = this.engine.getItemWeight(id);
+      const equipBlock = def.slot !== 'consumable' ? this.engine.canEquipItem(id) : null;
       return `
-        <div class="item-row">
+        <div class="item-row" style="${equipBlock ? 'border-color:rgba(200,65,65,0.45);background:rgba(60,16,16,0.25);' : ''}">
           <div>
-            <div class="rarity-${def.rarity}" style="font-weight:700">${def.name}${def.requiresAttunement ? ' ★' : ''} <span style="font-size:11px;color:#9e9689;">(${wt} lb)</span></div>
+            <div class="rarity-${def.rarity}" style="font-weight:700">${def.name}${def.requiresAttunement ? ' ★' : ''} <span style="font-size:11px;color:#9e9689;">(${wt} lb)</span>${equipBlock ? ` <span style="font-size:11px;color:#ff7777;font-weight:600;">⛔ ${equipBlock}</span>` : ''}</div>
             <div style="font-size:12px;color:#9e9689">${def.description}</div>
           </div>
           <button class="gothic-btn" data-buy="${id}" ${canAfford ? '' : 'style="opacity:0.45"'}>Buy (${def.valueGold}g)</button>
@@ -292,10 +295,17 @@ export class GameHUD {
               const def = ITEMS[inst.defId];
               const val = Math.max(5, Math.floor((def?.valueGold ?? 10) * 0.5));
               const wt = this.engine.getItemWeight(inst.defId);
+              const block = this.engine.canEquipItem(inst.defId);
               return `
                 <div class="item-row">
-                  <div class="rarity-${def.rarity}" style="font-size:13px;font-weight:700">${def.name} <span style="font-size:11px;color:#9e9689;">(${wt} lb)</span></div>
-                  <button class="gothic-btn" data-sell="${inst.uid}">Sell (+${val}g)</button>
+                  <div>
+                    <div class="rarity-${def.rarity}" style="font-size:13px;font-weight:700">${def.name} <span style="font-size:11px;color:#9e9689;">(${wt} lb)</span></div>
+                    ${block ? `<div style="font-size:10px;color:#ff7777;">⛔ ${block}</div>` : ''}
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="gothic-btn" data-town-equip="${inst.uid}" ${block ? `disabled title="${block}" style="opacity:0.35;cursor:not-allowed;"` : ''}>Equip</button>
+                    <button class="gothic-btn" data-sell="${inst.uid}" style="border-color:#c49b45;color:#ffd766;">Sell (+${val}g)</button>
+                  </div>
                 </div>`;
             })
             .join('');
@@ -322,14 +332,14 @@ export class GameHUD {
             </div>
           </div>
 
-          ${msg ? `<div style="color:#ff8866;margin-bottom:8px;font-size:13px;">${msg}</div>` : ''}
+          ${msg ? `<div style="color:${isError ? '#ff7766' : '#6ee79a'};background:${isError ? 'rgba(90,20,20,0.45)' : 'rgba(20,70,40,0.45)'};border:1px solid ${isError ? '#b83227' : '#3d995c'};border-radius:4px;padding:6px 10px;margin-bottom:10px;font-size:13px;font-weight:700;">${msg}</div>` : ''}
 
           <div class="section-label">Companion Quartermaster</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">${hirelingBtns}</div>
 
           <div class="sheet-grid">
             <div>
-              <div class="section-label" style="margin-top:0;">Sell Backpack Gear</div>
+              <div class="section-label" style="margin-top:0;">Your Backpack (${p.inventory.length} items • ${p.potions} Potions)</div>
               <div style="max-height:330px;overflow-y:auto;">${sellHtml}</div>
             </div>
             <div>
@@ -343,18 +353,38 @@ export class GameHUD {
     document.getElementById('close-town-btn')?.addEventListener('click', () => this.closeModal());
     document.getElementById('town-rest-btn')?.addEventListener('click', () => {
       this.engine.sanctuaryLongRest();
-      this.renderTownModal('Full Long Rest completed! HP and all Spell Slots restored.');
+      this.renderTownModal('✓ Full Long Rest completed! HP and all Spell Slots restored.');
     });
     this.modalRoot.querySelectorAll('[data-buy]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const err = this.engine.buyShopItem(btn.getAttribute('data-buy')!);
-        this.renderTownModal(err ?? '');
+        const id = btn.getAttribute('data-buy')!;
+        const def = ITEMS[id];
+        const err = this.engine.buyShopItem(id);
+        if (err) {
+          this.renderTownModal(`⛔ ${err}`, true);
+        } else {
+          this.renderTownModal(
+            def?.slot === 'consumable'
+              ? `✓ Bought ${def.name} for ${def.valueGold}g! (Potions: ${this.engine.player.potions} • Gold: ${this.engine.player.gold}g)`
+              : `✓ Bought ${def?.name ?? 'item'} for ${def?.valueGold ?? 0}g — added to Your Backpack! (Gold: ${this.engine.player.gold}g)`
+          );
+        }
       });
     });
     this.modalRoot.querySelectorAll('[data-sell]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.engine.sellInventoryItem(btn.getAttribute('data-sell')!);
-        this.renderTownModal();
+        const res = this.engine.sellInventoryItem(btn.getAttribute('data-sell')!);
+        if (res) {
+          this.renderTownModal(`✓ Sold ${res.name} for +${res.refund}g! (Gold: ${this.engine.player.gold}g)`);
+        } else {
+          this.renderTownModal();
+        }
+      });
+    });
+    this.modalRoot.querySelectorAll('[data-town-equip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const err = this.engine.equipItem(btn.getAttribute('data-town-equip')!);
+        this.renderTownModal(err ? `⛔ ${err}` : '✓ Equipped item!', Boolean(err));
       });
     });
     this.modalRoot.querySelectorAll('[data-hire]').forEach((btn) => {
@@ -449,6 +479,7 @@ export class GameHUD {
             .map((inst) => {
               const def = ITEMS[inst.defId];
               const wt = this.engine.getItemWeight(inst.defId);
+              const blockReason = this.engine.canEquipItem(inst.defId);
               const badges: string[] = [`${wt} lb`];
               if (def.carryCapacityBonus) badges.push(`+${def.carryCapacityBonus} lb Cap`);
               if (def.attackBonus) badges.push(`+${def.attackBonus} Atk`);
@@ -457,13 +488,14 @@ export class GameHUD {
               if (def.baseAC) badges.push(`AC ${def.baseAC}`);
               if (def.acBonus) badges.push(`+${def.acBonus} AC`);
               return `
-                <div class="item-row">
+                <div class="item-row" style="${blockReason ? 'border-color:rgba(200,65,65,0.5);background:rgba(65,16,16,0.3);' : ''}">
                   <div>
                     <div class="rarity-${def.rarity}" style="font-weight:700">${def.name} ${def.requiresAttunement ? '★' : ''} <span style="font-size:11px;color:#8cc8ff;">${badges.join(' • ')}</span></div>
+                    ${blockReason ? `<div style="font-size:11px;color:#ff7777;font-weight:700;margin:2px 0;">⛔ Cannot Equip: ${blockReason}</div>` : ''}
                     <div style="font-size:12px;color:#9e9689">${def.description}</div>
                   </div>
-                  <div style="display:flex;gap:6px;">
-                    <button class="gothic-btn" data-equip="${inst.uid}">Equip</button>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <button class="gothic-btn" data-equip="${inst.uid}" ${blockReason ? `disabled title="${blockReason}" style="opacity:0.38;cursor:not-allowed;border-color:#6e3535;color:#cc8888;"` : ''}>${blockReason ? 'Locked' : 'Equip'}</button>
                     <button class="gothic-btn" data-drop="${inst.uid}" style="border-color:#7a3838;color:#e08a8a;">Drop</button>
                   </div>
                 </div>`;
@@ -645,10 +677,19 @@ export class GameHUD {
 
     // Nearby interact hint
     let interactHint = '';
-    for (const d of this.engine.lootDrops) {
-      if (d.kind === 'item' && Math.hypot(d.wx - p.wx, d.wz - p.wz) <= 2.8) {
-        interactHint = `Press [E] to Loot: ${d.label}`;
-        break;
+    if (
+      this.engine.hireling &&
+      this.engine.hireling.downedTimer > 0 &&
+      Math.hypot(this.engine.hireling.wx - p.wx, this.engine.hireling.wz - p.wz) <= 3.6
+    ) {
+      interactHint = `Press [E] to Revive ${this.engine.hireling.name}!`;
+    }
+    if (!interactHint) {
+      for (const d of this.engine.lootDrops) {
+        if (d.kind === 'item' && Math.hypot(d.wx - p.wx, d.wz - p.wz) <= 2.8) {
+          interactHint = `Press [E] to Loot: ${d.label}`;
+          break;
+        }
       }
     }
     if (!interactHint) {
@@ -663,7 +704,7 @@ export class GameHUD {
                 : 'Press [E] to Open Treasure Chest';
           else if (prop.kind === 'stairs')
             interactHint = this.engine.portalUnlocked
-              ? 'Step Into Portal or Press [E] to Descend (Long Rest)'
+              ? 'Step Into Portal or Press [E] to Descend to Next Floor'
               : this.engine.floor.floorNumber === 0
                 ? 'Portal Sealed — Defeat the 2 Gate Skeletons First'
                 : 'Portal Sealed — Slay Floor Guardian First';
@@ -691,10 +732,10 @@ export class GameHUD {
       : '';
 
     const hirelingHtml = this.engine.hireling
-      ? `<div class="hireling-plate">
-          <div style="display:flex;justify-content:space-between;color:#a9d4f5;">
+      ? `<div class="hireling-plate" style="${this.engine.hireling.downedTimer > 0 ? 'border-color:#ff5555;' : ''}">
+          <div style="display:flex;justify-content:space-between;color:${this.engine.hireling.downedTimer > 0 ? '#ff7766' : '#a9d4f5'};">
             <strong>${this.engine.hireling.name}</strong>
-            <span>${this.engine.hireling.downedTimer > 0 ? 'Rallying...' : `${this.engine.hireling.hp}/${this.engine.hireling.maxHp}`}</span>
+            <span>${this.engine.hireling.downedTimer > 0 ? 'DOWNED — [E] Revive' : `${this.engine.hireling.hp}/${this.engine.hireling.maxHp}`}</span>
           </div>
           <div class="mini-hp-bar"><div class="mini-hp-fill" style="width:${(this.engine.hireling.hp / this.engine.hireling.maxHp) * 100}%"></div></div>
         </div>`
@@ -724,6 +765,14 @@ export class GameHUD {
         instructorHtml = `<div class="instructor-callout">${line}</div>`;
       }
     }
+
+    const downedBannerHtml = p.downed && this.engine.hireling
+      ? `<div class="instructor-callout" style="border-color:#ff8844;color:#ffd2a6;">
+          <strong>YOU ARE DOWNED!</strong> ${this.engine.hireling.name} is rushing to revive you${
+            p.reviveProgress > 0 ? ` — Reviving ${Math.min(100, Math.round((p.reviveProgress / 2.2) * 100))}%` : '...'
+          }
+        </div>`
+      : '';
 
     const bannerHtml =
       this.engine.floorBannerTimer > 0 && !activeBoss
@@ -801,6 +850,7 @@ export class GameHUD {
 
       ${bossHtml}
       ${bannerHtml}
+      ${downedBannerHtml}
       ${instructorHtml}
       ${interactHint ? `<div class="interact-prompt">${interactHint}</div>` : ''}
 
