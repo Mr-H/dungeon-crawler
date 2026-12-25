@@ -6,29 +6,59 @@ For full game design, rendering architecture, rigging gotchas, and the implement
 
 ---
 
-## Quick Start
+## Setting Up & Running the Prototype
 
 ### Prerequisites
 - **Node.js** 18+ (20+ recommended) and **npm**
-- A modern browser with WebGL2 support
+- **Git**
+- A modern desktop browser with **WebGL2** enabled (Chrome, Edge, Firefox, or Safari)
 
-### Install & Run Locally
+### 1. Clone & Install
 ```bash
 git clone https://github.com/Mr-H/dungeon-crawler.git
 cd dungeon-crawler
 npm install
+```
+
+### 2. Start the Dev Server
+```bash
 npm run dev
 ```
-Open **`http://localhost:5173/`**.
+Vite serves the prototype at **`http://localhost:5173/`** with hot module replacement (HMR).
+- **No backend or API keys required:** Everything runs 100% client-side in the browser (procedural textures, WebAudio SFX, `public/models/Soldier.glb`, and `localStorage` saves).
+- **Port conflict?** Pass a custom port: `npx vite --port 5174`.
 
-### Scripts
+### 3. First-Run Walkthrough (Proving Grounds)
+1. Open **`http://localhost:5173/`** and click **New Hero** on the title screen.
+2. Pick a **Name**, **Class** (*Fighter, Wizard, Rogue, Cleric*), **Species**, and either a **Companion** or **No Companion (Play Solo)**, then launch into **Floor 0 — The Proving Grounds**.
+3. Follow the training checklist: move (`WASD`/Arrows), jump (`F`) and roll (`Space`), smash the physics crates (`R` resets them), speak with **Captain Veyra** (`E`), open the **Supply Chest** (`E`), defeat the **Training Dummies** (`J`/`K`, `1–4`), and enter the **Descent Portal** (`E`) to start procedural dungeon Floors 1–3+.
+4. Press **`T`** anytime to visit **Sanctuary Town** (buy/sell/equip gear, Long Rest) and **`L`** to toggle the live SRD 5.2 d20 roll log.
+
+### 4. Production Build & Resetting Save Data
 | Command | Description |
 | :--- | :--- |
 | `npm run dev` | Start Vite dev server on `http://localhost:5173/` with HMR |
 | `npm run build` | Type-check (`tsc --noEmit`) and build production bundle to `dist/` |
 | `npm run preview` | Serve the production `dist/` build locally |
 
-> **Verification gate:** Always run `npm run build` before committing. TypeScript is configured with `strict: true` and `noFallthroughCasesInSwitch: true`.
+- **Verification gate:** Always run `npm run build` before committing. TypeScript is configured with `strict: true` and `noFallthroughCasesInSwitch: true`.
+- **Resetting a stuck or old save:** Progress is stored in browser `localStorage`. Start a **New Hero** from the title screen, or clear `localStorage` in DevTools (`Application → Local Storage → http://localhost:5173`).
+
+---
+
+## Developing with Google Antigravity
+
+This prototype was built with **[Google Antigravity](https://antigravity.google/docs/getting-started)** (App, IDE, or `agy` CLI). If you are using Google Antigravity to contribute:
+
+1. **Open the Workspace:** Clone `dungeon-crawler` locally and open the `dungeon-crawler` folder as your active workspace in the **Antigravity App**, **Antigravity IDE** (or VS Code / JetBrains with the Antigravity extension), or run `agy` inside the repo directory.
+2. **Ground the Agent in the Architecture:** Point Antigravity at `DESIGN.md` and `README.md` at the start of a session so it preserves the project's invariants (SRD 5.2 CC-BY-4.0 rules, realistic Mixamo `Soldier.glb` rigs, `swingPivot` melee strikes, and the 4-class polish gate).
+3. **Run & Verify Live in the Browser:**
+   - Ask Antigravity to start `npm run dev` (note: on Windows, local servers you want to open in your own browser should run outside the sandbox) and open `http://localhost:5173/` to visually inspect rendering, lighting, animations, and UI changes.
+   - Ask Antigravity to run `npm run build` after every change to verify strict TypeScript compilation before committing.
+4. **Helpful Workflows:**
+   - Use `/plan` for multi-file features (e.g., splitting `src/sim/engine.ts` or adding new Floor 1–3 room types).
+   - Use `/browser` when you want the agent to click through the live prototype, test combat/shop flows, or capture screenshots of visual changes.
+   - See the [Google Antigravity Getting Started Docs](https://antigravity.google/docs/getting-started) for setup, models, and slash commands.
 
 ---
 
