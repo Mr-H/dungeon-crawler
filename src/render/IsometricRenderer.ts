@@ -5,8 +5,14 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { DungeonFloor, TILE_SIZE, TileType, tileToWorld } from '../dungeon/generator';
 import { GameEngine } from '../sim/engine';
 import { CLASSES } from '../srd/compendium';
-import { ItemRarity } from '../srd/types';
+import { ClassId, HirelingId, ItemRarity } from '../srd/types';
 import { buildProjectileVisual, buildVfxVisual, updateVfxVisual } from './combatVfx';
+import {
+  createGltfCharacter,
+  equipGltfWeapons,
+  GltfCharacterInstance,
+  updateGltfCharacter,
+} from './gltfCharacter';
 import { createMonsterMesh } from './meshes';
 import { ParticleSystem } from './particles';
 import {
@@ -26,6 +32,7 @@ interface EnemyVisual {
   materials: THREE.MeshStandardMaterial[];
   hpBarFill: THREE.Mesh;
   rig?: ArticulatedRig;
+  gltf?: GltfCharacterInstance;
 }
 
 export class IsometricRenderer {
@@ -43,11 +50,14 @@ export class IsometricRenderer {
   private particles: ParticleSystem;
   private emberTimer = 0;
   private instructorRig: ArticulatedRig | null = null;
+  private instructorGltf: GltfCharacterInstance | null = null;
   private instructorMarker: THREE.Mesh | null = null;
   private heroRig: ArticulatedRig | null = null;
+  private heroGltf: GltfCharacterInstance | null = null;
   private heroLight: THREE.PointLight;
   private heroOrb: THREE.Group;
   private hirelingRig: ArticulatedRig | null = null;
+  private hirelingGltf: GltfCharacterInstance | null = null;
   private enemyVisuals = new Map<number, EnemyVisual>();
   private projectileMeshes = new Map<number, THREE.Group>();
   private lootMeshes = new Map<number, THREE.Group>();
@@ -247,7 +257,12 @@ export class IsometricRenderer {
     this.wallInst = null;
     this.wallCoords = [];
     this.particles.clear();
-    if (this.instructorRig) {
+    if (this.instructorGltf) {
+      this.scene.remove(this.instructorGltf.root);
+      this.instructorGltf = null;
+      this.instructorRig = null;
+      this.instructorMarker = null;
+    } else if (this.instructorRig) {
       this.scene.remove(this.instructorRig.root);
       this.instructorRig = null;
       this.instructorMarker = null;
@@ -267,7 +282,11 @@ export class IsometricRenderer {
     for (const m of this.telegraphMeshes.values()) this.scene.remove(m);
     this.telegraphMeshes.clear();
 
-    // Rebuild hero & hireling with full 3D articulated skeletal rigs
+    // Rebuild hero & hireling with CC0 KayKit rigged .glb skinned meshes (+ procedural fallback)
+    if (this.heroGltf) {
+      this.scene.remove(this.heroGltf.root);
+      this.heroGltf = null;
+    }
     if (this.heroRig) this.scene.remove(this.heroRig.root);
     this.heroRig = createArticulatedHeroRig(
       engine.player.classId,
@@ -276,7 +295,36 @@ export class IsometricRenderer {
       engine.player.equipment.offhand?.defId ?? null,
       engine.player.equipment.armor.defId
     );
-    this.scene.add(this.heroRig.root);
+    const classGlb: Record<ClassId, { url: string; tint: string }> = {
+      fighter: { url: '/models/Soldier.glb', tint: '#5a6375' },
+      wizard: { url: '/models/Soldier.glb', tint: '#28458a' },
+      rogue: { url: '/models/Soldier.glb', tint: '#2e2438' },
+      cleric: { url: '/models/Soldier.glb', tint: '#b59445' },
+    };
+    const cg = classGlb[engine.player.classId];
+    const speciesScale: Record<string, [number, number, number]> = {
+      human: [1.0, 1.0, 1.0],
+      dwarf: [1.24, 0.82, 1.22],
+      elf: [0.92, 1.08, 0.92],
+      dragonborn: [1.14, 1.14, 1.12],
+      orc: [1.24, 1.16, 1.2],
+    };
+    const [sx, sy, sz] = speciesScale[engine.player.speciesId] ?? [1, 1, 1];
+    this.heroGltf = createGltfCharacter({
+      modelUrl: cg.url,
+      scale: 1.16,
+      ringColor: CLASSES[engine.player.classId].accentColor,
+      ringRadius: 0.74,
+      accentColor: CLASSES[engine.player.classId].accentColor,
+      cloakColor: CLASSES[engine.player.classId].cloakColor,
+      tintColor: cg.tint,
+      classStyle: engine.player.classId,
+      weaponId: engine.player.equipment.weapon.defId,
+      offhandId: engine.player.equipment.offhand?.defId ?? null,
+      fallbackRoot: this.heroRig.root,
+    });
+    this.heroGltf.modelHolder.scale.set(sx, sy, sz);
+    this.scene.add(this.heroGltf.root);
 
     // Theme the Hero's floating light orb by class (Arcane Blue for Wizard, Radiant Gold for Cleric, Warm Torch-Amber for Fighter/Rogue)
     const orbColor =
@@ -291,13 +339,37 @@ export class IsometricRenderer {
     const ring = this.heroOrb.getObjectByName('orbRing') as THREE.Mesh | undefined;
     if (ring) (ring.material as THREE.MeshBasicMaterial).color.set(orbColor);
 
+    if (this.hirelingGltf) {
+      this.scene.remove(this.hirelingGltf.root);
+      this.hirelingGltf = null;
+    }
     if (this.hirelingRig) {
       this.scene.remove(this.hirelingRig.root);
       this.hirelingRig = null;
     }
     if (engine.hireling) {
       this.hirelingRig = createArticulatedHirelingRig(engine.hireling.defId);
-      this.scene.add(this.hirelingRig.root);
+      const hirelingGlb: Record<HirelingId, { url: string; weapon: string; offhand: string | null; tint: string; cloak: string; style: ClassId }> = {
+        none: { url: '/models/Soldier.glb', weapon: 'longsword', offhand: null, tint: '#555', cloak: '#333', style: 'fighter' },
+        vanguard: { url: '/models/Soldier.glb', weapon: 'longsword', offhand: 'shield', tint: '#4b6b94', cloak: '#1f4e78', style: 'fighter' },
+        scholar: { url: '/models/Soldier.glb', weapon: 'quarterstaff', offhand: null, tint: '#382a66', cloak: '#4b2c7a', style: 'wizard' },
+        acolyte: { url: '/models/Soldier.glb', weapon: 'mace', offhand: 'shield', tint: '#a68c4c', cloak: '#8c6d1f', style: 'cleric' },
+      };
+      const hg = hirelingGlb[engine.hireling.defId];
+      this.hirelingGltf = createGltfCharacter({
+        modelUrl: hg.url,
+        scale: 1.06,
+        ringColor: '#55ddff',
+        ringRadius: 0.58,
+        accentColor: '#d4af5f',
+        cloakColor: hg.cloak,
+        tintColor: hg.tint,
+        classStyle: hg.style,
+        weaponId: hg.weapon,
+        offhandId: hg.offhand,
+        fallbackRoot: this.hirelingRig.root,
+      });
+      this.scene.add(this.hirelingGltf.root);
     }
 
     this.buildDungeonGeometry(engine.floor);
@@ -305,15 +377,28 @@ export class IsometricRenderer {
     // Place Proving Grounds Instructor Captain Veyra on Floor 0
     if (engine.floor.floorNumber === 0) {
       this.instructorRig = createArticulatedHirelingRig('vanguard');
-      this.instructorRig.root.position.set(engine.floor.startWorld.x + 2.8, 0, engine.floor.startWorld.z - 2.2);
+      this.instructorGltf = createGltfCharacter({
+        modelUrl: '/models/Soldier.glb',
+        scale: 1.14,
+        ringColor: '#ffd740',
+        ringRadius: 0.62,
+        accentColor: '#ffd740',
+        cloakColor: '#8c6d1f',
+        tintColor: '#b59445',
+        classStyle: 'cleric',
+        weaponId: 'longsword',
+        offhandId: 'shield',
+        fallbackRoot: this.instructorRig.root,
+      });
+      this.instructorGltf.root.position.set(engine.floor.startWorld.x + 2.8, 0, engine.floor.startWorld.z - 2.2);
       const mark = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.22, 0),
         new THREE.MeshStandardMaterial({ color: '#ffd740', emissive: '#ffaa00', emissiveIntensity: 2.0 })
       );
-      mark.position.set(0, 2.55, 0);
-      this.instructorRig.root.add(mark);
+      mark.position.set(0, 2.7, 0);
+      this.instructorGltf.root.add(mark);
       this.instructorMarker = mark;
-      this.scene.add(this.instructorRig.root);
+      this.scene.add(this.instructorGltf.root);
     }
 
     // Snap camera immediately
@@ -452,20 +537,115 @@ export class IsometricRenderer {
           this.torchLights.push({ light, baseIntensity: 28, phase: Math.random() * 10, x: prop.wx, y: 2.05, z: prop.wz });
         }
       } else if (prop.kind === 'chest') {
-        const chest = new THREE.Mesh(
-          new THREE.BoxGeometry(1.1, 0.72, 0.72),
-          new THREE.MeshStandardMaterial({
-            color: '#7a4b21',
-            roughness: 0.55,
-            metalness: 0.4,
-            emissive: '#593b0b',
-            emissiveIntensity: 0.35,
-          })
+        const chestGroup = new THREE.Group();
+        const woodMat = new THREE.MeshStandardMaterial({
+          color: '#6b401b',
+          roughness: 0.72,
+          metalness: 0.12,
+          side: THREE.DoubleSide,
+        });
+        const bandMat = new THREE.MeshStandardMaterial({
+          color: '#c49b45',
+          roughness: 0.3,
+          metalness: 0.82,
+        });
+        const darkInsideMat = new THREE.MeshStandardMaterial({
+          color: '#1f120a',
+          roughness: 0.92,
+          side: THREE.DoubleSide,
+        });
+
+        // True 3D hollow wooden chest base (bottom floor + 4 thick outer walls -> real 0.40m deep interior!)
+        const baseGroup = new THREE.Group();
+        const baseFloor = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 0.74), woodMat);
+        baseFloor.position.y = 0.04;
+        baseFloor.receiveShadow = true;
+        const innerFloor = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.02, 0.6), darkInsideMat);
+        innerFloor.position.y = 0.085;
+        innerFloor.receiveShadow = true;
+
+        const wallFront = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.4, 0.07), woodMat);
+        wallFront.position.set(0, 0.28, 0.335);
+        wallFront.castShadow = true;
+        wallFront.receiveShadow = true;
+        const wallBack = wallFront.clone();
+        wallBack.position.z = -0.335;
+
+        const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.4, 0.6), woodMat);
+        wallLeft.position.set(-0.545, 0.28, 0);
+        wallLeft.castShadow = true;
+        wallLeft.receiveShadow = true;
+        const wallRight = wallLeft.clone();
+        wallRight.position.x = 0.545;
+
+        baseGroup.add(baseFloor, innerFloor, wallFront, wallBack, wallLeft, wallRight);
+
+        // Exterior-only brass straps on front & back walls (never cutting across the open interior!)
+        const strapGeo = new THREE.BoxGeometry(0.1, 0.48, 0.04);
+        const strapFL = new THREE.Mesh(strapGeo, bandMat);
+        strapFL.position.set(-0.42, 0.24, 0.375);
+        const strapFR = strapFL.clone();
+        strapFR.position.x = 0.42;
+        const strapBL = strapFL.clone();
+        strapBL.position.z = -0.375;
+        const strapBR = strapFR.clone();
+        strapBR.position.z = -0.375;
+        const clasp = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 0.16, 0.08),
+          new THREE.MeshStandardMaterial({ color: '#ffd740', emissive: '#ffaa00', emissiveIntensity: 0.9, metalness: 0.8 })
         );
-        chest.position.set(prop.wx, 0.36, prop.wz);
-        chest.castShadow = true;
-        this.floorGroup.add(chest);
-        this.propMeshes.set(prop.id, chest);
+        clasp.position.set(0, 0.44, 0.38);
+        clasp.name = 'clasp';
+
+        // Hinged domed lid pivoted cleanly along the back top edge (z = -0.37, y = 0.48)
+        const lidPivot = new THREE.Group();
+        lidPivot.position.set(0, 0.48, -0.37);
+        lidPivot.name = 'lidPivot';
+
+        const darkWoodMat = new THREE.MeshStandardMaterial({
+          color: '#522e12',
+          roughness: 0.78,
+          metalness: 0.1,
+        });
+
+        // Curved hollow lid built from 7 arched wooden stave boards (real thickness, hollow concave underside!)
+        const staveCount = 7;
+        const archR = 0.345;
+        for (let i = 0; i < staveCount; i++) {
+          const ang = ((i + 0.5) / staveCount) * Math.PI;
+          const stave = new THREE.Mesh(
+            new THREE.BoxGeometry(1.16, 0.046, 0.165),
+            i % 2 === 0 ? woodMat : darkWoodMat
+          );
+          stave.position.set(0, Math.sin(ang) * archR, 0.37 + Math.cos(ang) * archR);
+          stave.rotation.x = Math.PI / 2 - ang;
+          stave.castShadow = true;
+          lidPivot.add(stave);
+        }
+
+        // Solid semicircular wooden end-cheeks capping only the left & right ends (keeping underside hollow)
+        const cheekGeo = new THREE.CylinderGeometry(0.355, 0.355, 0.055, 12, 1, false, 0, Math.PI);
+        const cheekL = new THREE.Mesh(cheekGeo, darkWoodMat);
+        cheekL.rotation.z = Math.PI / 2;
+        cheekL.position.set(-0.55, 0, 0.37);
+        const cheekR = cheekL.clone();
+        cheekR.position.x = 0.55;
+
+        // Arched gold/iron outer bands wrapping the curved boards
+        const lidBandL = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.382, 0.382, 0.1, 12, 1, true, 0, Math.PI),
+          bandMat
+        );
+        lidBandL.rotation.z = Math.PI / 2;
+        lidBandL.position.set(-0.42, 0, 0.37);
+        const lidBandR = lidBandL.clone();
+        lidBandR.position.x = 0.42;
+
+        lidPivot.add(cheekL, cheekR, lidBandL, lidBandR);
+        chestGroup.add(baseGroup, strapFL, strapFR, strapBL, strapBR, clasp, lidPivot);
+        chestGroup.position.set(prop.wx, 0, prop.wz);
+        this.floorGroup.add(chestGroup);
+        this.propMeshes.set(prop.id, chestGroup);
       } else if (prop.kind === 'urn') {
         const urn = new THREE.Mesh(
           new THREE.CylinderGeometry(0.24, 0.18, 0.65, 7),
@@ -583,10 +763,10 @@ export class IsometricRenderer {
     }
 
     // Animate Proving Grounds Instructor
-    if (this.instructorRig) {
-      const dx = p.wx - this.instructorRig.root.position.x;
-      const dz = p.wz - this.instructorRig.root.position.z;
-      updateArticulatedRig(this.instructorRig, {
+    if (this.instructorGltf && this.instructorRig) {
+      const dx = p.wx - this.instructorGltf.root.position.x;
+      const dz = p.wz - this.instructorGltf.root.position.z;
+      const anim = {
         yaw: Math.atan2(dx, dz),
         time: this.time + 0.5,
         dt,
@@ -596,28 +776,25 @@ export class IsometricRenderer {
         jumpVy: 0,
         rollProgress: 0,
         attackProgress: 0,
-        attackStyle: 'melee',
+        attackStyle: 'melee' as const,
         hitFlash: 0,
-      });
+      };
+      if (this.instructorGltf.ready) updateGltfCharacter(this.instructorGltf, anim);
+      else updateArticulatedRig(this.instructorRig, anim);
       if (this.instructorMarker) {
-        this.instructorMarker.rotation.y = this.time * 2.5;
-        this.instructorMarker.position.y = 2.55 + Math.sin(this.time * 4) * 0.14;
+        this.instructorMarker.visible = !engine.training.spokeToInstructor;
+        if (this.instructorMarker.visible) {
+          this.instructorMarker.rotation.y = this.time * 2.5;
+          this.instructorMarker.position.y = 2.7 + Math.sin(this.time * 4) * 0.14;
+        }
       }
     }
 
-    // Sync Hero (High-Density 3D Articulated Skeletal Rig — live dynamic armor & weapon swapping!)
-    equipRigArmor(this.heroRig, p.equipment.armor.defId);
-    equipRigWeapons(
-      this.heroRig,
-      p.equipment.weapon.defId,
-      p.equipment.offhand?.defId ?? null,
-      CLASSES[p.classId].accentColor
-    );
-    this.heroRig.root.position.set(p.wx, 0, p.wz);
+    // Sync Hero (Rigged CC0 KayKit .glb Skinned Mesh + bone-socketed weapons!)
     const rollProgress = p.dashTimer > 0 ? 1 - p.dashTimer / Math.max(0.01, p.dashDuration) : 0;
     const attackProgress =
       p.attackAnimTimer > 0 ? 1 - p.attackAnimTimer / Math.max(0.01, p.attackAnimDuration) : 0;
-    updateArticulatedRig(this.heroRig, {
+    const heroAnim = {
       yaw: p.yaw,
       time: this.time,
       dt,
@@ -626,10 +803,23 @@ export class IsometricRenderer {
       jumpY: p.jumpY,
       jumpVy: p.jumpVy,
       rollProgress,
+      rollStyle: p.rollStyle,
       attackProgress,
       attackStyle: p.attackAnimStyle,
       hitFlash: p.hitFlash,
-    });
+    };
+
+    if (this.heroGltf) {
+      this.heroGltf.root.position.set(p.wx, 0, p.wz);
+      if (this.heroGltf.ready) {
+        equipGltfWeapons(this.heroGltf, p.equipment.weapon.defId, p.equipment.offhand?.defId ?? null);
+        updateGltfCharacter(this.heroGltf, heroAnim);
+      } else {
+        equipRigArmor(this.heroRig, p.equipment.armor.defId);
+        equipRigWeapons(this.heroRig, p.equipment.weapon.defId, p.equipment.offhand?.defId ?? null, CLASSES[p.classId].accentColor);
+        updateArticulatedRig(this.heroRig, heroAnim);
+      }
+    }
 
     // Position Hero's floating Light Orb / Torch-Wisp hovering gently near left shoulder
     const orbAngle = this.time * 1.35;
@@ -654,12 +844,12 @@ export class IsometricRenderer {
       this.concRing.visible = false;
     }
 
-    // Sync Hireling (Full 3D Articulated Skeletal Rig)
-    if (engine.hireling && this.hirelingRig) {
+    // Sync Hireling (Rigged .glb Skinned Mesh)
+    if (engine.hireling && this.hirelingGltf && this.hirelingRig) {
       const h = engine.hireling;
-      this.hirelingRig.root.visible = h.downedTimer <= 0;
-      this.hirelingRig.root.position.set(h.wx, 0, h.wz);
-      updateArticulatedRig(this.hirelingRig, {
+      this.hirelingGltf.root.visible = h.downedTimer <= 0;
+      this.hirelingGltf.root.position.set(h.wx, 0, h.wz);
+      const hAnim = {
         yaw: h.yaw,
         time: this.time + 1.3,
         dt,
@@ -669,9 +859,11 @@ export class IsometricRenderer {
         jumpVy: 0,
         rollProgress: 0,
         attackProgress: h.attackCooldown > 0.8 ? (1.05 - h.attackCooldown) / 0.25 : 0,
-        attackStyle: h.defId === 'vanguard' ? 'melee' : 'cast',
+        attackStyle: (h.defId === 'vanguard' ? 'melee' : 'cast') as 'melee' | 'cast',
         hitFlash: h.hitFlash,
-      });
+      };
+      if (this.hirelingGltf.ready) updateGltfCharacter(this.hirelingGltf, hAnim);
+      else updateArticulatedRig(this.hirelingRig, hAnim);
     }
 
     // Sync Interactive Props
@@ -682,7 +874,23 @@ export class IsometricRenderer {
         obj.visible = false;
         this.particles.spawnBurst(prop.wx, 0.45, prop.wz, '#8c6952', 10, 4.4);
       }
-      if (prop.kind === 'chest' && prop.opened) obj.scale.set(1, 0.55, 1);
+      if (prop.kind === 'chest') {
+        obj.position.set(prop.wx, 0, prop.wz);
+        const lid = obj.getObjectByName('lidPivot');
+        const clasp = obj.getObjectByName('clasp') as THREE.Mesh | undefined;
+        if (lid) {
+          const targetRot = prop.opened ? -1.75 : 0;
+          if (prop.opened && lid.rotation.x > -0.1 && !obj.userData.sparkled) {
+            obj.userData.sparkled = true;
+            this.particles.spawnBurst(prop.wx, 0.7, prop.wz, '#ffd740', 10, 4.2);
+          }
+          lid.rotation.x += (targetRot - lid.rotation.x) * Math.min(1, dt * 10);
+        }
+        if (clasp) {
+          const mat = clasp.material as THREE.MeshStandardMaterial;
+          mat.emissiveIntensity = prop.looted ? 0.05 : 0.7 + Math.sin(this.time * 4) * 0.35;
+        }
+      }
       if (prop.kind === 'brazier') {
         const fl = obj.getObjectByName('flame');
         if (fl) {
@@ -759,7 +967,33 @@ export class IsometricRenderer {
       if (!vis) {
         if (e.def.meshStyle !== 'dummy') {
           const { rig, hpBarFill } = createArticulatedMonsterRig(e.def, e.isElite);
-          vis = { root: rig.root, body: rig.hips, materials: rig.materials, hpBarFill, rig };
+          const useGltf =
+            e.def.meshStyle === 'skeleton' ||
+            e.def.meshStyle === 'wight' ||
+            e.def.meshStyle === 'boss' ||
+            e.def.meshStyle === 'zombie' ||
+            e.def.meshStyle === 'ghoul';
+          if (useGltf) {
+            const url =
+              e.def.isBoss || e.def.meshStyle === 'wight'
+                ? '/models/Skeleton_Mage.glb'
+                : '/models/Skeleton_Warrior.glb';
+            const gltf = createGltfCharacter({
+              modelUrl: url,
+              scale: e.def.isBoss ? 1.38 : e.isElite ? 1.05 : 0.88,
+              ringColor: e.def.isBoss ? '#00ffd5' : e.isElite ? '#ffaa22' : '#c93838',
+              ringRadius: e.def.size * 1.05,
+              accentColor: e.def.accentColor,
+              tintColor: e.def.meshStyle === 'zombie' ? '#587846' : e.def.meshStyle === 'ghoul' ? '#7a4452' : undefined,
+              weaponId: e.def.isBoss ? 'vorpal_greatsword' : e.def.isRanged ? 'longbow' : 'longsword',
+              deChibify: true,
+              fallbackRoot: rig.hips,
+            });
+            rig.root.add(gltf.root);
+            vis = { root: rig.root, body: rig.hips, materials: rig.materials, hpBarFill, rig, gltf };
+          } else {
+            vis = { root: rig.root, body: rig.hips, materials: rig.materials, hpBarFill, rig };
+          }
         } else {
           vis = createMonsterMesh(e.def, e.isElite);
         }
@@ -768,7 +1002,22 @@ export class IsometricRenderer {
       }
       vis.root.position.set(e.wx, 0, e.wz);
       const isProne = engine.hasCondition(e.conditions, 'Prone');
-      if (vis.rig) {
+      if (vis.gltf && vis.gltf.ready) {
+        updateGltfCharacter(vis.gltf, {
+          yaw: e.yaw,
+          time: this.time + e.id * 0.7,
+          dt,
+          isMoving: e.isMoving && !isProne,
+          strideDist: e.strideDist,
+          jumpY: 0,
+          jumpVy: 0,
+          rollProgress: 0,
+          attackProgress: e.windupTimer > 0 ? 1 - e.windupTimer / Math.max(0.05, e.windupMax) : 0,
+          attackStyle: e.def.isRanged ? 'cast' : 'melee',
+          hitFlash: e.hitFlash,
+          isProne,
+        });
+      } else if (vis.rig) {
         updateArticulatedRig(vis.rig, {
           yaw: e.yaw,
           time: this.time + e.id * 0.7,

@@ -937,9 +937,9 @@ export const SPECIES: Record<SpeciesId, SpeciesDef> = {
 export const HIRELINGS: Record<HirelingId, HirelingDef> = {
   none: {
     id: 'none',
-    name: 'Lone Wolf',
-    role: 'Solo',
-    tagline: 'Brave the Sunken Ossuary completely alone.',
+    name: 'No Companion',
+    role: 'Play Solo',
+    tagline: 'Venture into the Sunken Ossuary completely alone (no AI hireling).',
     hpBase: 0,
     ac: 10,
     damageDice: [1, 4],

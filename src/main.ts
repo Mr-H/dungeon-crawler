@@ -184,6 +184,12 @@ window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
 });
 
+window.addEventListener('blur', () => {
+  keys.clear();
+  lmbDown = false;
+  rmbDown = false;
+});
+
 // Main 60Hz Loop
 let lastTime = performance.now();
 let hudAccum = 0;
@@ -204,6 +210,24 @@ function tick(now: number): void {
     // Convert screen-relative WASD to 45° isometric world axes
     const wasdX = -rawForward + rawRight;
     const wasdZ = -rawForward - rawRight;
+
+    // Hold Space (Roll) or F (Jump) to continuously chain rolls/jumps in the held direction!
+    if (keys.has('Space')) {
+      if (wasdX !== 0 || wasdZ !== 0) {
+        engine.triggerDash(engine.player.wx + wasdX * 4, engine.player.wz + wasdZ * 4);
+      } else {
+        engine.triggerDash(
+          engine.player.wx + Math.sin(engine.player.yaw) * 4,
+          engine.player.wz + Math.cos(engine.player.yaw) * 4
+        );
+      }
+    } else if (keys.has('KeyF')) {
+      if (wasdX !== 0 || wasdZ !== 0) {
+        engine.triggerJump(wasdX, wasdZ);
+      } else {
+        engine.triggerJump();
+      }
+    }
 
     // Continuous hold-LMB / hold-RMB Diablo ARPG feel
     if (lmbDown) {

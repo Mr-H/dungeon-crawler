@@ -24,6 +24,7 @@ export interface DungeonProp {
   wx: number; // world x
   wz: number; // world z
   opened?: boolean;
+  looted?: boolean;
   broken?: boolean;
   used?: boolean;
   roomId: number;

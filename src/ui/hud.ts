@@ -620,7 +620,12 @@ export class GameHUD {
       for (const prop of this.engine.floor.props) {
         if (Math.hypot(prop.wx - p.wx, prop.wz - p.wz) <= 3.8) {
           if (prop.kind === 'brazier' && !prop.used) interactHint = 'Press [E] for Short Rest (Restore HP & Features)';
-          else if (prop.kind === 'chest' && !prop.opened) interactHint = 'Press [E] to Open Treasure Chest';
+          else if (prop.kind === 'chest')
+            interactHint = prop.opened
+              ? 'Press [E] to Close Chest'
+              : prop.looted
+                ? 'Press [E] to Open Chest (Empty)'
+                : 'Press [E] to Open Treasure Chest';
           else if (prop.kind === 'stairs')
             interactHint = this.engine.portalUnlocked
               ? 'Step Into Portal or Press [E] to Descend (Long Rest)'
@@ -629,6 +634,17 @@ export class GameHUD {
                 : 'Portal Sealed — Slay Floor Guardian First';
           break;
         }
+      }
+    }
+
+    if (!interactHint && this.engine.floor.floorNumber === 0) {
+      const ix = this.engine.floor.startWorld.x + 2.8;
+      const iz = this.engine.floor.startWorld.z - 2.2;
+      if (Math.hypot(p.wx - ix, p.wz - iz) <= 4.2) {
+        interactHint =
+          this.engine.instructorCalloutTimer > 0
+            ? 'Press [E] to Dismiss Captain Veyra'
+            : 'Press [E] to Speak with Captain Veyra';
       }
     }
 
@@ -658,12 +674,12 @@ export class GameHUD {
         </div>`
       : '';
 
-    // Proving Grounds Instructor Veyra contextual callout
+    // Proving Grounds Instructor Veyra contextual callout (auto-hides after 10s; press E to reopen)
     let instructorHtml = '';
-    if (this.engine.floor.floorNumber === 0) {
+    if (this.engine.floor.floorNumber === 0 && this.engine.instructorCalloutTimer > 0) {
       const ix = this.engine.floor.startWorld.x + 2.8;
       const iz = this.engine.floor.startWorld.z - 2.2;
-      if (Math.hypot(p.wx - ix, p.wz - iz) < 5.0) {
+      if (Math.hypot(p.wx - ix, p.wz - iz) < 5.5) {
         const tr = this.engine.training;
         const line = !tr.openedChest
           ? 'Captain Veyra: "Head north into the yard, then loot the West Armory chest (E) and press I to equip your weapon!"'
@@ -856,7 +872,7 @@ export class GameHUD {
       if (prop.kind !== 'chest' && prop.kind !== 'brazier') continue;
       const ptProp = worldToTile(prop.wx, prop.wz);
       if (!floor.explored[ptProp.ty * floor.width + ptProp.tx]) continue;
-      if (prop.kind === 'chest' && !prop.opened) {
+      if (prop.kind === 'chest' && !prop.looted) {
         ctx.fillStyle = '#ffd740';
         ctx.fillRect(ptProp.tx * scale - 2, ptProp.ty * scale - 2, 4, 4);
       } else if (prop.kind === 'brazier' && !prop.used) {

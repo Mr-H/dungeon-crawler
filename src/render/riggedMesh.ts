@@ -45,6 +45,7 @@ export interface RigAnimInput {
   jumpY: number;
   jumpVy: number;
   rollProgress: number; // 0 = not rolling, 0..1 = active 360 combat roll
+  rollStyle?: 'forward' | 'back' | 'left' | 'right';
   attackProgress: number; // 0 = idle, 0..1 = swing/cast animation
   attackStyle: 'melee' | 'spin' | 'cast';
   hitFlash: number;
@@ -981,6 +982,7 @@ export function updateArticulatedRig(rig: ArticulatedRig, a: RigAnimInput): void
   // Compute target pose angles first, then smoothly damp every bone toward target!
   let tHipY = baseHipY - crouch;
   let tHipPitch = 0;
+  let tHipRollZ = 0;
   let tHipYaw = a.yaw;
   let tTorsoY = 0.12;
   let tTorsoPitch = crouch * 1.4;
@@ -1005,7 +1007,11 @@ export function updateArticulatedRig(rig: ArticulatedRig, a: RigAnimInput): void
     const r = a.rollProgress;
     const arcY = Math.sin(r * Math.PI) * 0.45;
     tHipY = baseHipY - 0.18 + arcY;
-    tHipPitch = r * Math.PI * 2;
+    const style = a.rollStyle ?? 'forward';
+    if (style === 'forward') tHipPitch = r * Math.PI * 2;
+    else if (style === 'back') tHipPitch = -r * Math.PI * 2;
+    else if (style === 'left') tHipRollZ = r * Math.PI * 2;
+    else tHipRollZ = -r * Math.PI * 2;
     tLHip = -1.15;
     tLKnee = 1.65;
     tRHip = -1.15;
@@ -1100,6 +1106,7 @@ export function updateArticulatedRig(rig: ArticulatedRig, a: RigAnimInput): void
   rig.hips.rotation.order = 'YXZ';
   rig.hips.position.y = a.jumpY > 0.02 ? tHipY : damp(rig.hips.position.y, tHipY, 20, dt);
   rig.hips.rotation.x = a.rollProgress > 0 ? tHipPitch : damp(rig.hips.rotation.x, tHipPitch, 22, dt);
+  rig.hips.rotation.z = a.rollProgress > 0 ? tHipRollZ : damp(rig.hips.rotation.z, tHipRollZ, 22, dt);
   rig.hips.rotation.y =
     a.attackStyle === 'spin' && a.attackProgress > 0
       ? tHipYaw

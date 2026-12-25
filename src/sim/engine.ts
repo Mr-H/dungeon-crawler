@@ -241,6 +241,9 @@ export interface PlayerState {
   dashDuration: number;
   dashVx: number;
   dashVz: number;
+  rollStyle: 'forward' | 'back' | 'left' | 'right';
+  stableYaw: number;
+  yawHoldTimer: number;
   jumpY: number;
   jumpVy: number;
   jumpVx: number;
@@ -270,6 +273,7 @@ export interface PlayerState {
 
 export interface TrainingProgress {
   active: boolean;
+  spokeToInstructor: boolean;
   moved: boolean;
   dashed: boolean;
   openedChest: boolean;
@@ -286,6 +290,7 @@ export class GameEngine {
   public player!: PlayerState;
   public hireling: HirelingEntity | null = null;
   public instructorBody: PhysicsBody | null = null;
+  public propBodies = new Map<string, PhysicsBody>();
   public enemies: EnemyEntity[] = [];
   public projectiles: ProjectileEntity[] = [];
   public telegraphs: GroundTelegraph[] = [];
@@ -295,6 +300,7 @@ export class GameEngine {
   public combatLog: CombatLogEntry[] = [];
   public training: TrainingProgress = {
     active: false,
+    spokeToInstructor: false,
     moved: false,
     dashed: false,
     openedChest: false,
@@ -315,6 +321,7 @@ export class GameEngine {
   public lockedTargetId: number | null = null;
   public floorBannerTimer = 0;
   public floorBannerText = '';
+  public instructorCalloutTimer = 0;
 
   // Callbacks to UI / Renderer
   public onFloatingText?: (ev: FloatingTextEvent) => void;
@@ -393,6 +400,9 @@ export class GameEngine {
       dashDuration: 0.34,
       dashVx: 0,
       dashVz: 0,
+      rollStyle: 'forward',
+      stableYaw: 0,
+      yawHoldTimer: 0,
       jumpY: 0,
       jumpVy: 0,
       jumpVx: 0,
@@ -453,6 +463,7 @@ export class GameEngine {
     const useTraining = params.startInTraining !== false;
     this.training = {
       active: useTraining,
+      spokeToInstructor: false,
       moved: false,
       dashed: false,
       openedChest: false,
@@ -528,6 +539,16 @@ export class GameEngine {
         ? createPhysicsBody(this.floor.startWorld.x + 2.8, this.floor.startWorld.z - 2.2, 0.5, 2.4)
         : null;
 
+    // Solid physical bodies for heavy oak chests (move a little when bumped, block at walls) & iron braziers
+    this.propBodies.clear();
+    for (const prop of this.floor.props) {
+      if (prop.kind === 'chest') {
+        this.propBodies.set(prop.id, createPhysicsBody(prop.wx, prop.wz, 0.65, 1.55));
+      } else if (prop.kind === 'brazier') {
+        this.propBodies.set(prop.id, createPhysicsBody(prop.wx, prop.wz, 0.62, 3.2));
+      }
+    }
+
     for (const sp of this.floor.spawns) {
       const def = MONSTERS[sp.monsterId];
       if (!def) continue;
@@ -586,6 +607,7 @@ export class GameEngine {
     ];
     this.floorBannerText = titles[floorNumber] ?? `Abyssal Delve — Floor ${floorNumber}`;
     this.floorBannerTimer = 3.2;
+    this.instructorCalloutTimer = floorNumber === 0 ? 10 : 0;
     if (floorNumber === 0) {
       this.log('Training Grounds ready: Move north to the Proving Yard, loot the West Armory Chest, test your skills on the Dummies, and clear the North Gate!', 'system');
     } else {
@@ -841,7 +863,41 @@ export class GameEngine {
     const len = Math.hypot(dx, dz) || 1;
     const nx = dx / len;
     const nz = dz / len;
-    this.player.yaw = Math.atan2(nx, nz);
+
+    // Determine Diablo-style directional roll (Forward, Back, Left Side, Right Side)
+    // relative to locked enemy OR your recent stable facing (so tapping A/D/S + Space does side/back rolls!)
+    const target = this.getAutoTarget();
+    let refYaw = this.player.stableYaw;
+    if (target) {
+      refYaw = Math.atan2(target.wx - this.player.wx, target.wz - this.player.wz);
+    }
+    const fx = Math.sin(refYaw);
+    const fz = Math.cos(refYaw);
+    // Character's local right vector in XZ plane is (-fz, fx)
+    const forwardDot = nx * fx + nz * fz;
+    const rightDot = nx * -fz + nz * fx;
+
+    if (forwardDot < -0.4) {
+      this.player.rollStyle = 'back';
+      this.player.yaw = refYaw;
+      this.emitFloat(this.player.wx, 2.2, this.player.wz, 'BACK ROLL', '#aaccff', false, true);
+    } else if (Math.abs(rightDot) > 0.45) {
+      this.player.rollStyle = rightDot > 0 ? 'right' : 'left';
+      this.player.yaw = refYaw;
+      this.emitFloat(
+        this.player.wx,
+        2.2,
+        this.player.wz,
+        rightDot > 0 ? 'RIGHT ROLL' : 'LEFT ROLL',
+        '#aaccff',
+        false,
+        true
+      );
+    } else {
+      this.player.rollStyle = 'forward';
+      this.player.yaw = Math.atan2(nx, nz);
+    }
+
     this.player.body.vx = nx * 14.2;
     this.player.body.vz = nz * 14.2;
     this.player.dashVx = nx * 14.2;
@@ -1733,7 +1789,40 @@ export class GameEngine {
       }
     }
 
-    // 3. Check other interactive props
+    // 3. Check Proving Grounds Instructor (Captain Veyra)
+    if (this.floor.floorNumber === 0 && this.instructorBody) {
+      const idist = Math.hypot(this.instructorBody.x - this.player.wx, this.instructorBody.z - this.player.wz);
+      if (idist <= 4.2) {
+        this.training.spokeToInstructor = true;
+        if (this.instructorCalloutTimer > 0) {
+          this.instructorCalloutTimer = 0;
+          this.onStateDirty?.();
+          return;
+        }
+        this.instructorCalloutTimer = 10;
+        const tr = this.training;
+        const line = !tr.openedChest
+          ? 'Head north into the yard, loot the West Armory chest (E), and press (I) to equip your gear!'
+          : !tr.hitDummy
+            ? 'Test your Weapon Mastery on the Training Dummies in the center—try J/K, F to Jump, and Space to Roll!'
+            : 'Well fought! Rest at the East Brazier (E) or clear the North Gate skeletons to enter The Sunken Ossuary!';
+        this.log(`Captain Veyra: "${line}"`, 'system');
+        this.emitFloat(
+          this.instructorBody.x,
+          2.6,
+          this.instructorBody.z,
+          !tr.hitDummy ? 'Onward, recruit!' : 'Well fought!',
+          '#ffd740',
+          false,
+          true
+        );
+        soundFX.playLoot(false);
+        this.onStateDirty?.();
+        return;
+      }
+    }
+
+    // 4. Check other interactive props
     for (const p of this.floor.props) {
       const dist = Math.hypot(p.wx - this.player.wx, p.wz - this.player.wz);
       if (dist > 3.2) continue;
@@ -1742,36 +1831,49 @@ export class GameEngine {
         this.performShortRest(p);
         return;
       }
-      if (p.kind === 'chest' && !p.opened) {
-        p.opened = true;
-        if (this.floor.floorNumber === 0) {
-          // Class-tailored Uncommon training reward + Potion!
-          const classReward: Record<ClassId, string> = {
-            fighter: 'greataxe_p1',
-            wizard: 'ring_protection',
-            rogue: 'rapier_p1',
-            cleric: 'longsword_p1',
-          };
-          const rewardId = classReward[this.player.classId];
-          const rewardDef = ITEMS[rewardId];
-          this.lootDrops.push({
-            id: this.nextId++,
-            wx: p.wx + 0.7,
-            wz: p.wz + 0.5,
-            kind: 'item',
-            item: { uid: `item_${this.itemUid++}`, defId: rewardId },
-            rarity: rewardDef.rarity,
-            label: rewardDef.name,
-          });
-          this.training.openedChest = true;
-          this.log(`Opened the Training Supply Chest! Press [E] to loot ${rewardDef.name}, then press [I] to equip it.`, 'loot');
-          soundFX.playLoot(true);
+      if (p.kind === 'chest') {
+        if (!p.opened) {
+          p.opened = true;
+          if (!p.looted) {
+            p.looted = true;
+            if (this.floor.floorNumber === 0) {
+              // Class-tailored Uncommon training reward + Potion!
+              const classReward: Record<ClassId, string> = {
+                fighter: 'greataxe_p1',
+                wizard: 'ring_protection',
+                rogue: 'rapier_p1',
+                cleric: 'longsword_p1',
+              };
+              const rewardId = classReward[this.player.classId];
+              const rewardDef = ITEMS[rewardId];
+              this.lootDrops.push({
+                id: this.nextId++,
+                wx: p.wx + 0.7,
+                wz: p.wz + 0.5,
+                kind: 'item',
+                item: { uid: `item_${this.itemUid++}`, defId: rewardId },
+                rarity: rewardDef.rarity,
+                label: rewardDef.name,
+              });
+              this.training.openedChest = true;
+              this.log(`Opened the Training Supply Chest! Press [E] to loot ${rewardDef.name}, then press [I] to equip it.`, 'loot');
+              soundFX.playLoot(true);
+            } else {
+              this.spawnRandomItemDrop(p.wx + 0.6, p.wz + 0.6, Math.random() < 0.35 ? 'rare' : 'uncommon');
+              this.log('Opened a gothic treasure chest!', 'loot');
+              soundFX.playLoot(true);
+            }
+            this.player.gold += 35 * Math.max(1, this.floor.floorNumber);
+            this.emitFloat(p.wx, 1.8, p.wz, 'CHEST OPENED!', '#ffd700', true);
+          } else {
+            this.emitFloat(p.wx, 1.8, p.wz, 'Chest Opened (Empty)', '#c4b89b', false, true);
+            soundFX.playFootstep();
+          }
         } else {
-          this.spawnRandomItemDrop(p.wx + 0.6, p.wz + 0.6, Math.random() < 0.35 ? 'rare' : 'uncommon');
-          this.log('Opened a gothic treasure chest!', 'loot');
+          p.opened = false;
+          this.emitFloat(p.wx, 1.8, p.wz, 'Chest Closed', '#c4b89b', false, true);
+          soundFX.playFootstep();
         }
-        this.player.gold += 35 * Math.max(1, this.floor.floorNumber);
-        this.emitFloat(p.wx, 1.8, p.wz, 'CHEST OPENED!', '#ffd700', true);
         this.onStateDirty?.();
         return;
       }
@@ -2054,6 +2156,9 @@ export class GameEngine {
         feats: data.player.feats ?? [],
         pendingFeatChoices: data.player.pendingFeatChoices ?? 0,
         dashDuration: 0.34,
+        rollStyle: 'forward',
+        stableYaw: 0,
+        yawHoldTimer: 0,
         jumpY: 0,
         jumpVy: 0,
         jumpVx: 0,
@@ -2078,7 +2183,29 @@ export class GameEngine {
       clearedGate: false,
       completed: false,
     };
-      this.swapHireling((data.hirelingId as HirelingId) ?? 'vanguard');
+      const hireId = (data.hirelingId as HirelingId) ?? 'vanguard';
+      if (hireId === 'none') {
+        this.hireling = null;
+      } else {
+        const hDef = HIRELINGS[hireId];
+        this.hireling = {
+          defId: hireId,
+          name: hDef.name,
+          wx: 0,
+          wz: 0,
+          yaw: 0,
+          hp: hDef.hpBase + (this.player.level - 1) * 8,
+          maxHp: hDef.hpBase + (this.player.level - 1) * 8,
+          ac: hDef.ac,
+          attackCooldown: 0,
+          supportCooldown: 0,
+          downedTimer: 0,
+          hitFlash: 0,
+          isMoving: false,
+          strideDist: 0,
+          body: createPhysicsBody(0, 0, 0.44, hireId === 'vanguard' ? 1.15 : 0.85),
+        };
+      }
       this.combatLog = [];
       this.paused = false;
       this.loadFloor(data.floorNumber ?? 1);
@@ -2178,6 +2305,7 @@ export class GameEngine {
     if (this.paused || !this.player) return;
 
     if (this.floorBannerTimer > 0) this.floorBannerTimer = Math.max(0, this.floorBannerTimer - dt);
+    if (this.instructorCalloutTimer > 0) this.instructorCalloutTimer = Math.max(0, this.instructorCalloutTimer - dt);
     if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
     if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 1.8);
 
@@ -2216,6 +2344,16 @@ export class GameEngine {
     this.updateHireling(dt);
     this.updateEnemies(dt);
     this.resolveHeroCharacterCollisions();
+    for (const prop of this.floor.props) {
+      if (prop.kind !== 'chest') continue;
+      const body = this.propBodies.get(prop.id);
+      if (!body) continue;
+      if (Math.abs(body.vx) > 0.01 || Math.abs(body.vz) > 0.01) {
+        stepPhysicsBody(body, this.floor, dt, { desiredVx: 0, desiredVz: 0, groundFriction: 14 });
+        prop.wx = body.x;
+        prop.wz = body.z;
+      }
+    }
     this.updateProjectiles(dt);
     this.updateTelegraphs(dt);
 
@@ -2361,6 +2499,18 @@ export class GameEngine {
       }
     }
 
+    // Track stable facing yaw (updates after holding a direction for 0.28s, so quick taps + Space trigger side/back rolls!)
+    const yawDiff = Math.abs(Math.atan2(Math.sin(p.yaw - p.stableYaw), Math.cos(p.yaw - p.stableYaw)));
+    if (yawDiff > 0.25 && p.dashTimer <= 0) {
+      p.yawHoldTimer += dt;
+      if (p.yawHoldTimer > 0.28) {
+        p.stableYaw = p.yaw;
+        p.yawHoldTimer = 0;
+      }
+    } else {
+      p.yawHoldTimer = 0;
+    }
+
     // Step real 3D PhysicsBody (true ballistic parabola in air — zero mid-air diagonal turning!)
     const phys = stepPhysicsBody(p.body, this.floor, dt, {
       desiredVx,
@@ -2470,9 +2620,19 @@ export class GameEngine {
     }
 
     const distToPlayer = Math.hypot(h.wx - this.player.wx, h.wz - this.player.wz);
-    if (distToPlayer > 14) {
-      h.wx = this.player.wx - 1.4;
-      h.wz = this.player.wz + 1.4;
+    if (distToPlayer > 12) {
+      const tx = isPointWalkable(this.floor, this.player.wx - 1.4, this.player.wz + 1.4, 0.44)
+        ? this.player.wx - 1.4
+        : this.player.wx;
+      const tz = isPointWalkable(this.floor, this.player.wx - 1.4, this.player.wz + 1.4, 0.44)
+        ? this.player.wz + 1.4
+        : this.player.wz;
+      h.wx = tx;
+      h.wz = tz;
+      h.body.x = tx;
+      h.body.z = tz;
+      h.body.vx = 0;
+      h.body.vz = 0;
       return;
     }
 
@@ -2568,6 +2728,12 @@ export class GameEngine {
 
     // 2. Hero vs Proving Grounds Instructor Captain Veyra (heavy armored knight -> rebounds hero!)
     if (this.instructorBody) {
+      if (
+        !this.training.spokeToInstructor &&
+        Math.hypot(this.instructorBody.x - p.wx, this.instructorBody.z - p.wz) <= 2.2
+      ) {
+        this.training.spokeToInstructor = true;
+      }
       const res = resolveCharacterCollision(p.body, this.instructorBody, this.floor, impactBoost);
       if (res.collided) {
         p.wx = p.body.x;
@@ -2576,6 +2742,33 @@ export class GameEngine {
           p.dashTimer = 0;
           this.screenShake = Math.max(this.screenShake, 0.16);
           this.emitFloat(p.wx, 2.2, p.wz, 'SOLID ARMOR!', '#ffd780', false, true);
+          soundFX.playHit(false);
+        }
+      }
+    }
+
+    // 4. Hero vs Solid Interactive Props (Chests nudge & block; Braziers rebound)
+    if (p.body.y < 0.85) {
+      for (const prop of this.floor.props) {
+        const body = this.propBodies.get(prop.id);
+        if (!body) continue;
+        const res = resolveCharacterCollision(p.body, body, this.floor, impactBoost);
+        if (!res.collided) continue;
+        p.wx = p.body.x;
+        p.wz = p.body.z;
+        if (prop.kind === 'chest') {
+          // Dampen chest impulse so heavy oak chests slide just a little instead of flying far
+          body.vx *= 0.48;
+          body.vz *= 0.48;
+          prop.wx = body.x;
+          prop.wz = body.z;
+          if (res.otherKnocked && impactBoost > 1) {
+            soundFX.playHit(false);
+          }
+        }
+        if (res.heroRebounded) {
+          p.dashTimer = 0;
+          this.screenShake = Math.max(this.screenShake, 0.14);
           soundFX.playHit(false);
         }
       }
